@@ -31,7 +31,8 @@ export type Reservation = Order & {
 };
 export type Entry = Job | Reservation;
 export type Processes = Map<number, [parent: number, group: number]>;
-export type Reading = [time: number, busy: number, memory: number];
+// Swap is null when it cannot be read.
+export type Reading = [time: number, busy: number, memory: number, swap: number | null];
 export type Machine = {
   total: Pair;
   read(): Reading;
@@ -42,8 +43,10 @@ export type Machine = {
   tick: number;
 };
 
-export const ALWAYS: Pair = [4, 3],
+export const ALWAYS_CORES = 4,
   DEFAULT: Pair = [4, 2];
+// shortcut: the same limit on every Mac, make it an install option when a Mac needs another value
+export const SWAP_LIMIT = 12;
 export const defaultReserve = ([cpu, memory]: Pair): Pair => [
   Math.max(1, Math.ceil(cpu / 4)),
   Math.max(2, Math.ceil(memory / 4)),
@@ -121,6 +124,7 @@ export function shortage(
   use: Map<number, Pair>,
   budget: Pair,
   now: number,
+  noSwap: string | null,
 ) {
   const { charge, groups, blocking } = taken(job, running, reservations, use, now);
   if (!running.length && !blocking.length) return null;
@@ -131,7 +135,8 @@ export function shortage(
       .flatMap((i) => {
         const free = budget[i] - charge[i];
         if ((own && inside[i] + job.need[i] <= own.need[i]) || job.need[i] <= free + 1e-9) return [];
-        return ["needs " + number(job.need[i]) + " " + UNITS[i] + ", " + number(Math.max(0, free)) + " free"];
+        const because = i === 1 && noSwap ? " because " + noSwap : "";
+        return ["needs " + number(job.need[i]) + " " + UNITS[i] + ", " + number(Math.max(0, free)) + " free" + because];
       })
       .join(" and ") || null
   );

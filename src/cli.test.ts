@@ -240,5 +240,8 @@ test.skipIf(process.platform !== "darwin")("Mac readings match the live process"
   expect(use?.[2]).toBeGreaterThan(0.001);
   expect(mac.read()[2]).toBeGreaterThan(1);
   expect(mac.read()[2]).toBeLessThan(mac.total[1]);
+  const swap = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "vm.swapusage"]).stdout.toString();
+  // Other apps can move memory between the two readings.
+  expect(Math.abs(mac.read()[3]! - Number(swap.match(/used = ([\d.]+)M/)![1]) / 1024)).toBeLessThan(0.5);
   expect(mac.info(2 ** 30)).toBeNull();
 });

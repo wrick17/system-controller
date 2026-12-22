@@ -10,7 +10,7 @@ Run the same command to install System Controller and to update it later.
 curl -fsSL https://github.com/wrick17/system-controller/releases/latest/download/install.sh | sh
 ```
 
-By default, the service keeps a quarter of the Mac's cores and memory free, rounded up. To set your own reserve, pass both values.
+By default, the service keeps a quarter of the Mac's cores and memory free, rounded up. Agents can use the rest of the memory plus swap, until the whole Mac has 12 GB of swap in use. At that limit, a new job starts only if it fits in free memory or no other job runs. To set your own reserve, pass both values.
 
 ```sh
 curl -fsSL https://github.com/wrick17/system-controller/releases/latest/download/install.sh | sh -s -- --keep-cores 4 --keep-memory 6

@@ -4,7 +4,7 @@ import type { Machine, Pair, Processes, Reading } from "./rules";
 
 const GIB = 2 ** 30;
 export class Mac implements Machine {
-  // Layouts from proc_info.h, resource.h and mach/vm_statistics.h.
+  // Layouts from proc_info.h, resource.h, sys/sysctl.h and mach/vm_statistics.h.
   private lib = dlopen("/usr/lib/libSystem.B.dylib", {
     mach_host_self: { args: [], returns: "u32" },
     mach_timebase_info: { args: ["ptr"], returns: "i32" },
@@ -40,14 +40,26 @@ export class Mac implements Machine {
     this.ticks = ticks;
     size[0] = 38;
     if (this.lib.host_statistics64(this.host, 4, ptr(vm), ptr(size))) throw new Error("cannot read VM statistics");
-    return [performance.now() / 1000, this.busy, ((vm[35] - vm[22] + vm[3] + vm[32]) * this.page) / GIB];
+    // struct xsw_usage: total, available and used bytes, then the page size and the encrypted flag.
+    const swap = new BigUint64Array(4);
+    return [
+      performance.now() / 1000,
+      this.busy,
+      ((vm[35] - vm[22] + vm[3] + vm[32]) * this.page) / GIB,
+      this.sysctl("vm.swapusage", swap) ? Number(swap[2]) / GIB : null,
+    ];
+  }
+
+  private sysctl(key: string, value: Int32Array | BigUint64Array) {
+    const name = Buffer.from(key + "\0"),
+      length = BigInt(value.byteLength),
+      size = new BigUint64Array([length]);
+    return this.lib.sysctlbyname(ptr(name), ptr(value), ptr(size), null, 0n) === 0 && size[0] === length;
   }
 
   critical() {
-    const name = Buffer.from("kern.memorystatus_vm_pressure_level\0"),
-      level = new Int32Array(1);
-    const size = new BigUint64Array([4n]);
-    return this.lib.sysctlbyname(ptr(name), ptr(level), ptr(size), null, 0n) === 0 && level[0] >= 4;
+    const level = new Int32Array(1);
+    return this.sysctl("kern.memorystatus_vm_pressure_level", level) && level[0] >= 4;
   }
 
   info(pid: number): [number, number, string] | null {

@@ -55,6 +55,8 @@ li, dt, dd, p { overflow-wrap: anywhere; }
 .note { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--line); }
 .track { height: 4px; border-radius: 2px; background: var(--line); margin: 8px 0 6px; }
 .track i { display: block; height: 100%; border-radius: 2px; background: var(--agents); forced-color-adjust: none; }
+.swap { margin-top: 8px; }
+.swap .track i { background: var(--soft); }
 .over .track i { background: var(--warn); }
 .flag { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
 .flag.warn { background: var(--warn-tint); border-color: var(--warn); }
@@ -73,6 +75,7 @@ noscript { display: block; margin: 12px 0; }
   <p id="down" class="banner" role="alert" hidden></p>
   <div id="data" hidden>
     <p id="critical" class="banner" role="alert" hidden><b>▲ Memory pressure is critical.</b> No new job starts until it drops.</p>
+    <p id="swap" class="banner" role="alert" hidden></p>
     <section class="meters" id="meters" aria-label="Capacity"></section>
     <section id="lists"></section>
   </div>
@@ -97,8 +100,14 @@ const span = seconds => {
 const size = (cpu, memory) => `${number(cpu)} ${number(cpu) === "1" ? "core" : "cores"}, ${number(memory)} GB`;
 const PARTS = [["apps", "Other apps"], ["agents", "Agent jobs"], ["room", "Free for agents"], ["kept", "Kept free for you"]];
 
+const swapFull = swap => swap.used_gb == null || swap.used_gb >= swap.limit_gb;
+
 const makeMeter = (key, name, unit) => {
   const free = el("b"), of = el("span", "soft"), bar = el("div", "bar"), list = el("dl"), remark = el("p");
+  const swapUse = el("dd"), swapFill = el("i"), swapTrack = el("div", "track", swapFill);
+  const swapBox = el("div", "swap", el("dl", "", el("dt", "", "Swap in use, by all apps"), swapUse), swapTrack);
+  swapBox.hidden = key !== "memory_gb";
+  swapTrack.setAttribute("aria-hidden", "true");
   const cells = PARTS.map(([part, label]) => {
     const block = el("i", part), value = el("dd");
     bar.append(block);
@@ -106,13 +115,21 @@ const makeMeter = (key, name, unit) => {
     return [part, label, block, value];
   });
   bar.setAttribute("aria-hidden", "true"); // the list below holds the same numbers
-  $("meters").append(el("div", "card", el("h2", "", name), el("div", "free", free, of), bar, list, remark));
+  $("meters").append(el("div", "card", el("h2", "", name), el("div", "free", free, of), bar, list, swapBox, remark));
   return s => {
     const total = s.total[key], planned = s.kept_free[key], apps = s.background[key], agents = s.taken[key];
-    const room = Math.max(0, s.budget[key] - agents), kept = Math.max(0, total - apps - agents - room);
+    const swap = key === "memory_gb" ? s.swap : null, open = Math.max(0, s.budget[key] - agents);
+    // The bar shows physical memory only, so the free part in swap is separate.
+    const inSwap = swap ? Math.min(open, Math.max(0, swap.limit_gb - (swap.used_gb ?? swap.limit_gb))) : 0;
+    const room = open - inSwap, kept = Math.max(0, total - apps - agents - room);
     const inUse = s.running.reduce((sum, job) => sum + (job[key] || 0), 0);
-    set(free, number(room));
-    set(of, `of ${number(total)} ${unit} free for agents`);
+    set(free, number(open));
+    set(of, inSwap > 0.05 ? `${unit} free for agents, with swap` : `of ${number(total)} ${unit} free for agents`);
+    if (swap) {
+      set(swapUse, `${swap.used_gb == null ? "not known, limit" : `${number(swap.used_gb)} of`} ${swap.limit_gb}`);
+      swapFill.style.width = `${Math.min(100, 100 * (swap.used_gb ?? 0) / swap.limit_gb)}%`;
+      swapBox.classList.toggle("over", swapFull(swap));
+    }
     for (const [part, label, block, value] of cells) {
       const amount = { apps, agents, room, kept }[part];
       block.hidden = amount < 0.05;
@@ -120,10 +137,13 @@ const makeMeter = (key, name, unit) => {
       block.style.flex = `${amount} 1 0`;
       block.title = `${label}: ${number(amount)} ${unit}`;
       set(value, part === "agents" && agents ? `${number(inUse)} in use, ${number(amount)} held`
+        : part === "room" && inSwap > 0.05 ? `${number(amount)}, and ${number(inSwap)} in swap`
         : part === "kept" && planned - kept > 0.05 ? `${number(amount)} of ${number(planned)}` : number(amount));
     }
-    const eaten = apps - (total - planned), over = apps + agents - total;
-    set(remark, over > 0.05 ? `▲ Other apps and held jobs together need ${number(over)} ${unit} more than this Mac has.`
+    const past = apps + agents - (total - planned), eaten = apps - (total - planned), over = apps + agents - total;
+    set(remark, swap && over > 0.05 ? `Other apps and held jobs together need ${number(over)} ${unit} more than this Mac has. That part goes to swap.`
+      : swap && past > 0.05 ? `Other apps and held jobs use ${number(past)} ${unit} of the part kept free for you. macOS can move idle memory to swap.`
+      : over > 0.05 ? `▲ Other apps and held jobs together need ${number(over)} ${unit} more than this Mac has.`
       : eaten > 0.05 ? `▲ Other apps use ${number(eaten)} ${unit} of the part kept free for you.`
       : planned - kept > 0.05 ? `▲ Agent jobs hold ${number(planned - kept)} ${unit} of the part kept free for you.` : "");
     remark.hidden = !remark.textContent;
@@ -161,6 +181,10 @@ const section = (name, items, make, empty) => items.length
 const show = s => {
   meters.forEach(update => update(s));
   $("critical").hidden = !s.memory_critical;
+  const { used_gb, limit_gb } = s.swap;
+  set($("swap"), used_gb == null ? "▲ Swap use cannot be read. New jobs wait unless they fit in free memory. One job at a time still runs."
+    : `▲ Swap is at its limit, ${number(used_gb)} of ${limit_gb} GB. New jobs wait unless they fit in free memory. One job at a time still runs.`);
+  $("swap").hidden = !swapFull(s.swap);
   const { running, waiting, reservations } = s;
   const words = [running.length ? `${running.length} running` : waiting.length ? "Nothing running" : "Nothing is running"];
   if (waiting.length) words.push(`${waiting.length} waiting`);

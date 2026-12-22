@@ -16,20 +16,25 @@ Releases support only Apple silicon.
 | Setting | Value |
 |---|---|
 | Kept free for the user | a quarter of the Mac, rounded up to whole cores and GB; at least 1 core and 2 GB. 14 cores and 24 GB give 4 and 6 |
-| Always available to agents | 4 cores, 3 GB, but never more than total - kept free |
+| Always available to agents | 4 cores, but never more than total - kept free. No memory is guaranteed |
+| Swap limit | 12 GB in use on the whole Mac, the same on every Mac |
 | Need of a job nobody has measured or described | 4 cores, 2 GB |
 
 - `install --keep-cores N --keep-memory GB` changes what is kept free. The values are arguments of the service in the LaunchAgent, so
   running `install` again changes them. `install` without these flags keeps the values of the existing LaunchAgent. When only one flag is given,
   the other value returns to its default. `uninstall` removes the LaunchAgent, so the next `install` uses the defaults. There is no settings file.
 - `background` = everything the Mac uses now, minus what registered jobs use now. CPU is smoothed over about 15 seconds.
-- `budget` = max(always available, total - kept free - background), for CPU and memory separately.
-  The minimum exists because background apps alone often use more than 18 GB, and agents must still progress.
+- `budget` for CPU = max(always available, total - kept free - background).
+- `budget` for memory = max(0, total + swap limit - kept free - background - swap in use). So the limit for the whole Mac is its RAM plus
+  12 GB of swap. macOS moves idle memory to swap, so a Mac with little free memory can still run more jobs.
+- When swap in use is at or above the limit, a job that waits for memory says why: "needs 2 GB, 0 free because swap is at 12.4 of 12 GB".
+  Running jobs continue. If the service cannot read swap use, it counts 12 GB as in use, so only RAM is left.
+- Swap use and memory use come from the same reading.
 - `need` of a job = what the agent said, else the highest use in the last 5 runs of the same command, else the default.
-  It is capped at total - kept free.
+  It is capped at total - kept free, without swap.
 - A running job is charged max(need, what it uses now).
 - A job fits when its need plus all charges is within budget. With no running job and no blocking reservation, the first
-  job fits whatever its need.
+  job fits whatever its need. So agents still work one job at a time at the swap limit.
 - Nothing starts while macOS reports critical memory pressure (level 4).
 
 ## Order
@@ -170,7 +175,8 @@ Jobs and reservations share one ticket sequence. `POST /mcp` is the MCP endpoint
 `GET /` serves `dashboard.html`, one read-only page at `http://localhost:47114`. It reads `GET /status` every 3 seconds, and stops while its tab is
 hidden. No buttons that change anything: the page sends no POST, and the `Origin` check stays as it is.
 
-- It shows cores and memory (jobs, background, kept free, and what is left), running jobs, waiting jobs in order, and reservations, with notes.
+- It shows cores and memory (jobs, background, kept free, and what is left), swap in use against its limit, a notice at the swap limit,
+  running jobs, waiting jobs in order, and reservations, with notes.
 - Plain HTML, CSS and JavaScript in one file, with nothing loaded from the network. Labels and notes come from other agents, so they are inserted
   as text only, and the reply has a strict `Content-Security-Policy`.
 - Thread titles are looked up by the service and cached, so that the page and `status` share them.
@@ -179,7 +185,7 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 
 | Tool | Input | Answer |
 |---|---|---|
-| `usage` | none | Capacity, background, running jobs, waiting jobs, reservations |
+| `usage` | none | Capacity, background, swap, running jobs, waiting jobs, reservations |
 | `check_fit` | cpu, memory_gb, minutes | Whether it would start now, why not, and when room is expected |
 | `reserve` | cpu, memory_gb, minutes, note, starts_in_minutes, agent, thread | Ticket, or why it was refused |
 | `cancel_reservation` | ticket | Whether it was cancelled |
@@ -266,5 +272,5 @@ workflow.
 
 `system-controller status | front TICKET | cancel TICKET | install | uninstall | serve`
 
-`status` shows, for each job: agent, thread title, folder, command, cores and memory now, time run, time left or time over, and
-who is waiting and why. Thread titles come from the T3 command line when it is available.
+`status` shows capacity, background and swap in use, such as "Swap: 3.6 of 12 GB". It also shows, for each job:
+agent, thread title, folder, command, cores and memory now, time run, time left or time over, and who is waiting and why. Thread titles come from the T3 command line when it is available.

@@ -30,6 +30,8 @@ export function render(status: Status) {
     ["Agents have taken", status.taken],
   ] as const;
   const lines = fields.map(([label, use]) => `${label}: ${room(use.cpu, use.memory_gb)}`);
+  const { used_gb, limit_gb } = status.swap;
+  lines.push(`Swap: ${used_gb === null ? "not known, limit" : number(used_gb) + " of"} ${limit_gb} GB`);
   if (status.memory_critical) lines.push("Memory pressure is critical, so nothing starts.");
   const section = <T extends { thread: string | null; title: string | null; reservation?: number | null }>(
     name: string,

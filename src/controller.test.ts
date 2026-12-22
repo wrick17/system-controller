@@ -100,13 +100,42 @@ test("first job, minimum budget, and critical memory", async () => {
   mac.pressure = false;
   expect(await state("a")).toBe("run");
   await end("a");
-  expect((await status()).budget).toEqual({ cpu: 4, memory_gb: 3 });
+  expect((await status()).budget).toEqual({ cpu: 4, memory_gb: 7 });
   for (const [id, expected] of [
     ["b", "run"],
     ["c", "run"],
     ["d", "wait"],
   ] as const)
     expect(await state(id, { cpu: 2, memory_gb: 1.5 })).toBe(expected);
+});
+
+test("jobs may use swap up to the limit, then only free memory", async () => {
+  mac.memory = 18;
+  mac.swap = 3.6;
+  expect(await state("a", { cpu: 1, memory_gb: 5 })).toBe("run");
+  expect(await state("b", { cpu: 1, memory_gb: 3 })).toBe("run");
+  expect((await status()).budget.memory_gb).toBe(8.4);
+  const third = await claim("c", { cpu: 1, memory_gb: 1 });
+  expect(third.why).toBe("needs 1 GB, 0.4 free");
+  controller.cancel({ ticket: third.ticket });
+  await end("a");
+  await end("b");
+  for (const [swap, budget, because] of [
+    [12.4, 0.6, "swap is at 12.4 of 12 GB"],
+    [12, 1, "swap is at 12 of 12 GB"],
+    [null, 1, "swap use cannot be read"],
+  ] as const) {
+    mac.swap = swap;
+    mac.memory = 17;
+    mac.advance(3);
+    await controller.watch();
+    expect(await state("first", { cpu: 1, memory_gb: 6 })).toBe("run");
+    expect((await claim("second", { cpu: 1, memory_gb: 1 })).why).toBe("needs 1 GB, 0 free because " + because);
+    expect(await status()).toMatchObject({ budget: { memory_gb: budget }, swap: { used_gb: swap, limit_gb: 12 } });
+    await end("first");
+    expect(await state("second")).toBe("run");
+    await end("second");
+  }
 });
 
 test("cancelled jobs retain their response and cannot be taken over", async () => {
@@ -357,12 +386,13 @@ test("orphaned workers become background before admitting another job", async ()
   await state("live", { pid: 51, cpu: 1, memory_gb: 2 });
   mac.add(52, 50, 52, "1.000000", 14);
   mac.memory = 20;
+  mac.swap = 6;
   mac.advance(3);
   await controller.watch();
   expect((await status()).background.memory_gb).toBe(6);
   mac.rows.delete(50);
   mac.rows.get(52)!.parent = 1;
-  expect((await claim("next", { cpu: 1, memory_gb: 3 })).why).toBe("needs 3 GB, 1 free");
+  expect((await claim("next", { cpu: 1, memory_gb: 3 })).why).toBe("needs 3 GB, 2 free");
   expect((await status()).background.memory_gb).toBe(20);
 });
 

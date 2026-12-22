@@ -40,6 +40,7 @@ export class Controller {
     last: null as rules.Reading | null,
     average: [0, 0] as rules.Pair,
     memory: 0,
+    swap: null as number | null,
     jobs: new Map<number, Counter>(),
   };
   private baseline?: Promise<rules.Reading>;
@@ -193,6 +194,7 @@ export class Controller {
     }
     if (timed) this.meter.average = rules.smooth(this.meter.average, Math.max(0, cpu / seconds), seconds);
     this.meter.memory = Math.max(0, memory);
+    this.meter.swap = reading[3];
   }
 
   private async measured<T>(action: (now: number) => T, always = false, ending?: string): Promise<T> {
@@ -262,14 +264,22 @@ export class Controller {
   }
 
   private get budget(): rules.Pair {
-    const background: rules.Pair = [this.meter.average[0], this.meter.memory];
-    const budget = (i: 0 | 1) => Math.max(Math.min(rules.ALWAYS[i], this.limit[i]), this.limit[i] - background[i]);
-    return [budget(0), budget(1)];
+    const [cores, memory] = this.limit;
+    const swap = rules.SWAP_LIMIT - (this.meter.swap ?? rules.SWAP_LIMIT);
+    return [
+      Math.max(Math.min(rules.ALWAYS_CORES, cores), cores - this.meter.average[0]),
+      Math.max(0, memory + swap - this.meter.memory),
+    ];
+  }
+  private get noSwap() {
+    const { swap } = this.meter;
+    if (swap === null) return "swap use cannot be read";
+    return swap < rules.SWAP_LIMIT ? null : `swap is at ${rules.number(swap)} of ${rules.SWAP_LIMIT} GB`;
   }
   private why(job: rules.Candidate, now: number) {
     return this.machine.critical()
       ? "memory pressure is critical"
-      : rules.shortage(job, this.running, this.reservations, this.use, this.budget, now);
+      : rules.shortage(job, this.running, this.reservations, this.use, this.budget, now, this.noSwap);
   }
   private line(now: number) {
     const reservations = this.reservations;
@@ -556,6 +566,7 @@ export class Controller {
         budget: pair(this.budget),
         taken: pair(charge),
         background: pair([this.meter.average[0], this.meter.memory]),
+        swap: { used_gb: this.meter.swap === null ? null : round(this.meter.swap), limit_gb: rules.SWAP_LIMIT },
         memory_critical: this.machine.critical(),
         running: this.running
           .sort((a, b) => a.started - b.started)

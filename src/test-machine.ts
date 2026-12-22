@@ -8,6 +8,7 @@ export class Fake implements Machine {
   busy = 0;
   bg = 0;
   memory = 0;
+  swap: number | null = 0;
   pressure = false;
   rows = new Map<
     number,
@@ -22,7 +23,7 @@ export class Fake implements Machine {
     this.busy += s * this.bg;
   }
   read(): Reading {
-    return [this.time, this.busy, this.memory];
+    return [this.time, this.busy, this.memory, this.swap];
   }
   critical() {
     return this.pressure;
