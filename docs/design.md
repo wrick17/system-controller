@@ -266,10 +266,11 @@ The folder and the environment of the caller must not change what `heavy` or the
 
 ### The release process
 
-A pushed tag that starts with `v` starts `.github/workflows/release.yml`. The first job runs `bun run verify`, `build.sh`, and `smoke.sh` with Bun
-1.5.0 on an Apple silicon runner. `build.sh` fails if its Bun does not have the signature of the Bun team. `smoke.sh` tests the programs from the
-archive. The second job publishes the release, and only that job can write to the repository. To move to a newer Bun, change `bun-version` in the
-workflow.
+`release.sh TAG` runs on a Mac with Apple silicon, not on GitHub Actions, because macOS runners there can take longer to start than the whole
+build. It needs a clean checkout at the tip of `origin/master` and a tag that does not exist yet. It runs `bun run verify`, `build.sh`, and
+`smoke.sh`, and then `gh release create` makes the tag and the release together. So a failure before that step leaves no tag and no release.
+`build.sh` puts the installed Bun in the archive, and fails if that Bun does not have the signature of the Bun team. `smoke.sh` tests the programs
+from the archive.
 
 ## Command
 

@@ -49,13 +49,12 @@ Development requires Bun 1.5 or later. Run `bun install` once, and run `bun run 
 
 To install the service from this folder instead of a release, run `./system-controller install`. It accepts the same reserve values. Run it again after you move this folder or change your Bun installation. To return to the release, run the install command at the top of this page.
 
-To publish a release, push a tag that starts with `v`.
+To publish a release, push your commits to `master` and run this on a Mac with Apple silicon:
 
 ```sh
-git tag v1.2.3
-git push origin v1.2.3
+heavy --wait 60 -- ./release.sh v1.2.3
 ```
 
-GitHub Actions then tests the code, builds the archive, tests the archive, and publishes the release. To build and test the archive on your Mac, run `./build.sh v1.2.3` and then `./smoke.sh v1.2.3`.
+It tests the code, builds the archive, tests the archive, creates the tag, and publishes the release with the [GitHub CLI](https://cli.github.com). If a test or the build fails, it publishes nothing. To build and test the archive without publishing it, run `./build.sh v1.2.3` and then `./smoke.sh v1.2.3`.
 
 See [the design](docs/design.md) for the full contract.
