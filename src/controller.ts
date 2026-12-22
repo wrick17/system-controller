@@ -45,7 +45,7 @@ export class Controller {
   };
   private baseline?: Promise<rules.Reading>;
   private lastStop = -Infinity;
-  private titles = new Map<string, { at: number; value: Promise<ThreadTitle | null> }>();
+  private titles = new Map<string, { until: number; value: Promise<ThreadTitle | null> }>();
 
   constructor(
     readonly machine: rules.Machine,
@@ -599,16 +599,19 @@ export class Controller {
     });
     const now = performance.now(),
       items = [...status.running, ...status.waiting, ...status.reservations];
-    for (const [thread, cached] of this.titles) if (now - cached.at >= 300_000) this.titles.delete(thread);
+    for (const [thread, cached] of this.titles) if (now >= cached.until) this.titles.delete(thread);
     const resolve = async (thread: string) => {
-      if (!this.titles.has(thread))
-        this.titles.set(thread, {
-          at: now,
-          value: Promise.resolve()
-            .then(() => this.title(thread))
-            .catch(() => null),
-        });
-      return this.titles.get(thread)!.value;
+      const known = this.titles.get(thread);
+      if (known) return known.value;
+      const value = Promise.resolve()
+        .then(() => this.title(thread))
+        .catch(() => null);
+      const entry = { until: now + 300_000, value };
+      this.titles.set(thread, entry);
+      const found = await value;
+      // A failed lookup may work soon, for example when the Mac is less busy.
+      if (!found) entry.until = performance.now() + 30_000;
+      return found;
     };
     let i = 0;
     await Promise.all(

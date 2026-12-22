@@ -41,6 +41,7 @@ h2 span, .soft { color: var(--soft); font-weight: 400; }
 .apps { background: var(--apps); }
 .room { background: var(--room); }
 .kept { background: repeating-linear-gradient(135deg, var(--kept) 0 1.5px, transparent 1.5px 5px); box-shadow: inset 0 0 0 1px var(--kept); }
+.held { background: radial-gradient(circle, #191919 1.2px, transparent 1.5px) 0 0 / 5px 5px, var(--warn); }
 dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
 dd { text-align: right; font-variant-numeric: tabular-nums; }
 .meters p { font-size: 13px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -61,6 +62,8 @@ li, dt, dd, p { overflow-wrap: anywhere; }
 .flag { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
 .flag.warn { background: var(--warn-tint); border-color: var(--warn); }
 .why { margin-top: 4px; }
+summary { width: fit-content; margin-top: 4px; border-radius: 4px; font-size: 13px; color: var(--soft); cursor: pointer; }
+summary:focus-visible { outline: 2px solid var(--agents); outline-offset: 2px; }
 .empty { color: var(--soft); text-align: center; padding: 22px 16px; }
 .old #data { opacity: .8; filter: grayscale(1); }
 noscript { display: block; margin: 12px 0; }
@@ -84,10 +87,11 @@ noscript { display: block; margin: 12px 0; }
 "use strict";
 const $ = id => document.getElementById(id);
 // Everything on this page goes through textContent, because notes and names come from other agents.
+const fill = (node, ...children) => node.replaceChildren(...children.filter(child => child != null && child !== ""));
 const el = (tag, className, ...children) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  node.append(...children.filter(child => child != null && child !== ""));
+  fill(node, ...children);
   return node;
 };
 const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -98,7 +102,7 @@ const span = seconds => {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
 };
 const size = (cpu, memory) => `${number(cpu)} ${number(cpu) === "1" ? "core" : "cores"}, ${number(memory)} GB`;
-const PARTS = [["apps", "Other apps"], ["agents", "Agent jobs"], ["room", "Free for agents"], ["kept", "Kept free for you"]];
+const PARTS = [["apps", "Other apps"], ["agents", "Agent jobs"], ["room", "Free for agents"], ["held", "Held back, swap is over its limit"], ["kept", "Kept free for you"]];
 
 const swapFull = swap => swap.used_gb == null || swap.used_gb >= swap.limit_gb;
 
@@ -109,10 +113,10 @@ const makeMeter = (key, name, unit) => {
   swapBox.hidden = key !== "memory_gb";
   swapTrack.setAttribute("aria-hidden", "true");
   const cells = PARTS.map(([part, label]) => {
-    const block = el("i", part), value = el("dd");
+    const block = el("i", part), term = el("dt", "", el("span", `swatch ${part}`), label), value = el("dd");
     bar.append(block);
-    list.append(el("dt", "", el("span", `swatch ${part}`), label), value);
-    return [part, label, block, value];
+    list.append(term, value);
+    return [part, label, block, term, value];
   });
   bar.setAttribute("aria-hidden", "true"); // the list below holds the same numbers
   $("meters").append(el("div", "card", el("h2", "", name), el("div", "free", free, of), bar, list, swapBox, remark));
@@ -121,7 +125,8 @@ const makeMeter = (key, name, unit) => {
     const swap = key === "memory_gb" ? s.swap : null, open = Math.max(0, s.budget[key] - agents);
     // The bar shows physical memory only, so the free part in swap is separate.
     const inSwap = swap ? Math.min(open, Math.max(0, swap.limit_gb - (swap.used_gb ?? swap.limit_gb))) : 0;
-    const room = open - inSwap, kept = Math.max(0, total - apps - agents - room);
+    const room = open - inSwap, rest = Math.max(0, total - apps - agents - room);
+    const kept = Math.min(planned, rest), held = rest - kept; // only swap over its limit leaves more than the reserve
     const inUse = s.running.reduce((sum, job) => sum + (job[key] || 0), 0);
     set(free, number(open));
     set(of, inSwap > 0.05 ? `${unit} free for agents, with swap` : `of ${number(total)} ${unit} free for agents`);
@@ -130,9 +135,10 @@ const makeMeter = (key, name, unit) => {
       swapFill.style.width = `${Math.min(100, 100 * (swap.used_gb ?? 0) / swap.limit_gb)}%`;
       swapBox.classList.toggle("over", swapFull(swap));
     }
-    for (const [part, label, block, value] of cells) {
-      const amount = { apps, agents, room, kept }[part];
+    for (const [part, label, block, term, value] of cells) {
+      const amount = { apps, agents, room, held, kept }[part];
       block.hidden = amount < 0.05;
+      if (part === "held") term.hidden = value.hidden = block.hidden;
       block.style.display = block.hidden ? "none" : "";
       block.style.flex = `${amount} 1 0`;
       block.title = `${label}: ${number(amount)} ${unit}`;
@@ -152,47 +158,76 @@ const makeMeter = (key, name, unit) => {
 const meters = [makeMeter("cpu", "Cores", "cores"), makeMeter("memory_gb", "Memory", "GB")];
 
 const flag = (text, warn) => el("span", warn ? "flag warn" : "flag", text);
-const item = (job, title, time, flags, ...rest) => el("li", "card",
-  el("div", "top", el("p", "name", el("span", "", `#${job.ticket}`), title), el("p", "time", time, ...flags)),
-  el("p", "who", el("b", "", job.agent), job.title || job.thread ? ` · ${job.title || job.thread}` : ""),
-  job.folder && el("p", "folder", job.folder),
-  job.note && el("p", "note", job.note), ...rest);
+// Cards stay in the page by ticket, so an open one stays open and keeps the focus when the data refreshes.
+const cards = new Map();
+const card = ticket => {
+  if (!cards.has(ticket)) {
+    const face = el("div"), summary = el("summary", "", "Details"), more = el("div");
+    cards.set(ticket, { node: el("li", "card", face, el("details", "", summary, more)), face, summary, more });
+  }
+  return cards.get(ticket);
+};
+const item = (job, kind, title, time, flags, track, ...details) => {
+  const { node, face, summary, more } = card(job.ticket);
+  summary.setAttribute("aria-label", `Details of ${kind} #${job.ticket}, ${title}`);
+  fill(face, el("div", "top", el("p", "name", el("span", "", `#${job.ticket}`), title), el("p", "time", time, ...flags)),
+    job.note && el("p", "note", job.note), track);
+  fill(more, el("p", "who", el("b", "", job.agent), job.title || job.thread ? ` · ${job.title || job.thread}` : ""),
+    job.folder && el("p", "folder", job.folder), ...details);
+  return node;
+};
 const inside = job => job.reservation && flag(`reservation #${job.reservation}`);
 
 const runningJob = job => {
-  const over = job.expected_s ? job.seconds - job.expected_s : 0, fill = el("i");
-  if (job.expected_s) fill.style.width = `${Math.min(100, 100 * job.seconds / job.expected_s)}%`;
+  const over = job.expected_s ? job.seconds - job.expected_s : 0, done = el("i");
+  if (job.expected_s) done.style.width = `${Math.min(100, 100 * job.seconds / job.expected_s)}%`;
   const uses = job.cpu == null ? "Not measured yet" : `Uses ${size(job.cpu, job.memory_gb)}`;
-  const node = item(job, job.command, span(job.seconds) + (job.expected_s ? ` of about ${span(job.expected_s)}` : ""),
+  const node = item(job, "job", job.command, span(job.seconds) + (job.expected_s ? ` of about ${span(job.expected_s)}` : ""),
     [over > 0 && flag(`▲ Over by ${span(over)}`, true), inside(job)].filter(Boolean),
-    job.expected_s && el("div", "track", fill), el("p", "use", `${uses}. Needs ${size(job.need_cpu, job.need_memory_gb)}.`));
-  if (over > 0) node.classList.add("over");
+    job.expected_s && el("div", "track", done), el("p", "use", `${uses}. Needs ${size(job.need_cpu, job.need_memory_gb)}.`));
+  node.classList.toggle("over", over > 0);
   return node;
 };
-const waitingJob = job => item(job, job.command, `Waited ${span(job.seconds)}`,
-  [job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean),
+const waitingJob = job => item(job, "job", job.command, `Waited ${span(job.seconds)}`,
+  [job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean), null,
   el("p", "why", job.why[0].toUpperCase() + job.why.slice(1) + "."), el("p", "use", `Size ${size(job.need_cpu, job.need_memory_gb)}`));
-const reservation = r => item(r, size(r.cpu, r.memory_gb), (r.starts_in_s ? `Starts in ${span(r.starts_in_s)}, ends` : "Ends") + ` in ${span(r.ends_in_s)}`, []);
+const reservation = r => item(r, "reservation", size(r.cpu, r.memory_gb), (r.starts_in_s ? `Starts in ${span(r.starts_in_s)}, ends` : "Ends") + ` in ${span(r.ends_in_s)}`, []);
 
-const section = (name, items, make, empty) => items.length
-  ? [el("h2", "", `${name} `, el("span", "", String(items.length))), el("ol", "", ...items.map(make))]
-  : empty ? [el("h2", "", name), el("p", "card empty", empty)] : [];
+const makeList = (name, make, empty) => {
+  const count = el("span"), list = el("ol"), none = el("p", "card empty", empty);
+  const box = el("div", "", el("h2", "", `${name} `, count), list, none);
+  $("lists").append(box);
+  return items => {
+    set(count, items.length ? String(items.length) : "");
+    box.hidden = !items.length && !empty;
+    none.hidden = items.length > 0;
+    items.map(make).forEach((node, i) => { if (list.children[i] !== node) list.insertBefore(node, list.children[i] ?? null); });
+  };
+};
+const lists = {
+  running: makeList("Running", runningJob, "No heavy jobs right now. They show up here when an agent starts one."),
+  waiting: makeList("Waiting", waitingJob),
+  reservations: makeList("Reservations", reservation),
+};
 
 const show = s => {
   meters.forEach(update => update(s));
   $("critical").hidden = !s.memory_critical;
   const { used_gb, limit_gb } = s.swap;
-  set($("swap"), used_gb == null ? "▲ Swap use cannot be read. New jobs wait unless they fit in free memory. One job at a time still runs."
-    : `▲ Swap is at its limit, ${number(used_gb)} of ${limit_gb} GB. New jobs wait unless they fit in free memory. One job at a time still runs.`);
+  set($("swap"), (used_gb == null ? "▲ Swap use cannot be read." : `▲ Swap is at its limit, ${number(used_gb)} of ${limit_gb} GB.`)
+    + (s.memory_critical ? "" : " New jobs wait unless they fit in free memory. One job at a time still runs."));
   $("swap").hidden = !swapFull(s.swap);
   const { running, waiting, reservations } = s;
   const words = [running.length ? `${running.length} running` : waiting.length ? "Nothing running" : "Nothing is running"];
   if (waiting.length) words.push(`${waiting.length} waiting`);
   set($("headline"), words.join(", "));
   document.title = running.length || waiting.length ? `${words.join(", ")} · System Controller` : "System Controller";
-  $("lists").replaceChildren(
-    ...section("Running", running, runningJob, "No heavy jobs right now. They show up here when an agent starts one."),
-    ...section("Waiting", waiting, waitingJob), ...section("Reservations", reservations, reservation));
+  const tickets = new Set([...running, ...waiting, ...reservations].map(job => job.ticket));
+  for (const [ticket, { node }] of cards) if (!tickets.has(ticket)) { node.remove(); cards.delete(ticket); }
+  const focused = document.activeElement, focusVisible = focused.matches(":focus-visible");
+  for (const [name, update] of Object.entries(lists)) update(s[name]);
+  // A card that moves to another place loses the focus.
+  if (focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true, focusVisible });
   $("data").hidden = false;
 };
 

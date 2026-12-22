@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -12,13 +12,15 @@ import { Fake } from "./test-machine";
 
 let folder: string, mac: Fake, controller: Controller;
 const digest = (command: string) => createHash("sha256").update(command).digest("hex");
-const open = () =>
+const open = (
+  title: ConstructorParameters<typeof Controller>[4] = async (thread) => ({ title: thread, parent: null }),
+) =>
   new Controller(
     mac,
     folder,
     () => mac.now,
     async () => mac.advance(0.25),
-    async (thread) => ({ title: thread, parent: null }),
+    title,
   );
 beforeEach(() => {
   folder = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "unit-"));
@@ -491,6 +493,33 @@ test("live claims stay distinct and a different session cannot take a retained p
   expect((await claim("third", { ...same, session: "other-session" })).ticket).not.toBe(first.ticket);
   expect((await claim("fourth", same)).ticket).toBe(first.ticket);
   expect(JSON.stringify(await status())).not.toContain("agent-session");
+});
+
+test("a failed title lookup is tried again after 30 seconds, a good one is kept for 5 minutes", async () => {
+  let calls = 0,
+    now = 0;
+  controller.db.close();
+  controller = open(async () => {
+    if (++calls === 1) throw new Error("timeout");
+    return { title: "Release", parent: null };
+  });
+  const time = spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    await state("a", { thread: "t" });
+    for (const [at, title, count] of [
+      [0, null, 1],
+      [29_000, null, 1],
+      [30_000, "Release", 2],
+      [329_000, "Release", 2],
+      [330_000, "Release", 3],
+    ] as const) {
+      now = at;
+      expect((await status()).running[0].title).toBe(title);
+      expect(calls).toBe(count);
+    }
+  } finally {
+    time.mockRestore();
+  }
 });
 
 test("default reserve scales with available hardware", () => {

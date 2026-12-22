@@ -176,10 +176,12 @@ Jobs and reservations share one ticket sequence. `POST /mcp` is the MCP endpoint
 hidden. No buttons that change anything: the page sends no POST, and the `Origin` check stays as it is.
 
 - It shows cores and memory (jobs, background, kept free, and what is left), swap in use against its limit, a notice at the swap limit,
-  running jobs, waiting jobs in order, and reservations, with notes.
+  running jobs, waiting jobs in order, and reservations, with notes. Agent, thread, folder, use and the reason to wait are under **Details**.
+- When swap in use is over its limit, the page shows the excess as memory held back, apart from the part kept free.
 - Plain HTML, CSS and JavaScript in one file, with nothing loaded from the network. Labels and notes come from other agents, so they are inserted
   as text only, and the reply has a strict `Content-Security-Policy`.
-- Thread titles are looked up by the service and cached, so that the page and `status` share them.
+- Thread titles are looked up by the service and cached, so that the page and `status` share them. A title is kept for 5 minutes. A failed lookup
+  is tried again after 30 seconds.
 
 ## MCP tools
 
