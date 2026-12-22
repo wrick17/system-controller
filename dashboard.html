@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="darkreader-lock"> <!-- the Dark Reader extension would blank the meters; this page has its own dark mode -->
+<title>System Controller</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect y='3' width='10' height='4' rx='1.5' fill='%23338ced'/%3E%3Crect y='9' width='15' height='4' rx='1.5' fill='%238a8a8a'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f9f9f9; --card: #fff; --ink: #191919; --soft: #666; --line: #e7e7e7;
+  --agents: #257de0; --apps: #8a8a8a; --room: #cce3fd; --kept: #b0b0b0;
+  --warn: #fbb315; --warn-tint: #fff4d9; --bad: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --card: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #303030;
+    --agents: #338ced; --apps: #7c7c7c; --room: #173a66; --kept: #5c5c5c; --warn-tint: #33280e;
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 28px 16px 40px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; color: var(--soft); font-size: 13px; }
+h1 { font-size: 13px; font-weight: 500; }
+#headline { font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; margin: 2px 0 18px; }
+h2 { font-size: 13px; font-weight: 600; margin: 26px 0 8px; }
+h2 span, .soft { color: var(--soft); font-weight: 400; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.banner { background: var(--warn-tint); border: 1px solid var(--warn); border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.meters h2 { margin: 0; }
+.free { display: flex; align-items: baseline; gap: 6px; }
+.free b { font-size: 26px; font-weight: 600; line-height: 1.2; }
+.bar { display: flex; gap: 2px; height: 12px; margin: 10px 0 12px; }
+.bar i { min-width: 4px; border-radius: 4px; transition: flex-grow .4s; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.bar i, .swatch { forced-color-adjust: none; }
+.agents { background: var(--agents); }
+.apps { background: var(--apps); }
+.room { background: var(--room); }
+.kept { background: repeating-linear-gradient(135deg, var(--kept) 0 1.5px, transparent 1.5px 5px); box-shadow: inset 0 0 0 1px var(--kept); }
+dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
+dd { text-align: right; font-variant-numeric: tabular-nums; }
+.meters p { font-size: 13px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+ol { list-style: none; padding: 0; display: grid; gap: 8px; }
+li, dt, dd, p { overflow-wrap: anywhere; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; }
+.name { font-weight: 600; font-size: 15px; }
+.name span { color: var(--soft); font-weight: 400; font-size: 13px; margin-right: 6px; }
+.time { font-variant-numeric: tabular-nums; }
+.who, .folder, .use { font-size: 13px; color: var(--soft); }
+.who b { color: var(--ink); font-weight: 500; }
+.note { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--line); }
+.track { height: 4px; border-radius: 2px; background: var(--line); margin: 8px 0 6px; }
+.track i { display: block; height: 100%; border-radius: 2px; background: var(--agents); forced-color-adjust: none; }
+.over .track i { background: var(--warn); }
+.flag { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
+.flag.warn { background: var(--warn-tint); border-color: var(--warn); }
+.why { margin-top: 4px; }
+.empty { color: var(--soft); text-align: center; padding: 22px 16px; }
+.old #data { opacity: .8; filter: grayscale(1); }
+noscript { display: block; margin: 12px 0; }
+@media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>System Controller</h1><p id="updated"></p></header>
+  <p id="headline" role="status">Loading</p>
+  <noscript>This page needs JavaScript. In a terminal, use: system-controller status</noscript>
+  <p id="down" class="banner" role="alert" hidden></p>
+  <div id="data" hidden>
+    <p id="critical" class="banner" role="alert" hidden><b>▲ Memory pressure is critical.</b> No new job starts until it drops.</p>
+    <section class="meters" id="meters" aria-label="Capacity"></section>
+    <section id="lists"></section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+// Everything on this page goes through textContent, because notes and names come from other agents.
+const el = (tag, className, ...children) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children.filter(child => child != null && child !== ""));
+  return node;
+};
+const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+const number = value => value.toFixed(1).replace(/\.0$/, "");
+const span = seconds => {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 1) return `${Math.max(0, Math.round(seconds))}s`;
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
+};
+const size = (cpu, memory) => `${number(cpu)} ${number(cpu) === "1" ? "core" : "cores"}, ${number(memory)} GB`;
+const PARTS = [["apps", "Other apps"], ["agents", "Agent jobs"], ["room", "Free for agents"], ["kept", "Kept free for you"]];
+
+const makeMeter = (key, name, unit) => {
+  const free = el("b"), of = el("span", "soft"), bar = el("div", "bar"), list = el("dl"), remark = el("p");
+  const cells = PARTS.map(([part, label]) => {
+    const block = el("i", part), value = el("dd");
+    bar.append(block);
+    list.append(el("dt", "", el("span", `swatch ${part}`), label), value);
+    return [part, label, block, value];
+  });
+  bar.setAttribute("aria-hidden", "true"); // the list below holds the same numbers
+  $("meters").append(el("div", "card", el("h2", "", name), el("div", "free", free, of), bar, list, remark));
+  return s => {
+    const total = s.total[key], planned = s.kept_free[key], apps = s.background[key], agents = s.taken[key];
+    const room = Math.max(0, s.budget[key] - agents), kept = Math.max(0, total - apps - agents - room);
+    const inUse = s.running.reduce((sum, job) => sum + (job[key] || 0), 0);
+    set(free, number(room));
+    set(of, `of ${number(total)} ${unit} free for agents`);
+    for (const [part, label, block, value] of cells) {
+      const amount = { apps, agents, room, kept }[part];
+      block.hidden = amount < 0.05;
+      block.style.display = block.hidden ? "none" : "";
+      block.style.flex = `${amount} 1 0`;
+      block.title = `${label}: ${number(amount)} ${unit}`;
+      set(value, part === "agents" && agents ? `${number(inUse)} in use, ${number(amount)} held`
+        : part === "kept" && planned - kept > 0.05 ? `${number(amount)} of ${number(planned)}` : number(amount));
+    }
+    const eaten = apps - (total - planned), over = apps + agents - total;
+    set(remark, over > 0.05 ? `▲ Other apps and held jobs together need ${number(over)} ${unit} more than this Mac has.`
+      : eaten > 0.05 ? `▲ Other apps use ${number(eaten)} ${unit} of the part kept free for you.`
+      : planned - kept > 0.05 ? `▲ Agent jobs hold ${number(planned - kept)} ${unit} of the part kept free for you.` : "");
+    remark.hidden = !remark.textContent;
+  };
+};
+const meters = [makeMeter("cpu", "Cores", "cores"), makeMeter("memory_gb", "Memory", "GB")];
+
+const flag = (text, warn) => el("span", warn ? "flag warn" : "flag", text);
+const item = (job, title, time, flags, ...rest) => el("li", "card",
+  el("div", "top", el("p", "name", el("span", "", `#${job.ticket}`), title), el("p", "time", time, ...flags)),
+  el("p", "who", el("b", "", job.agent), job.title || job.thread ? ` · ${job.title || job.thread}` : ""),
+  job.folder && el("p", "folder", job.folder),
+  job.note && el("p", "note", job.note), ...rest);
+const inside = job => job.reservation && flag(`reservation #${job.reservation}`);
+
+const runningJob = job => {
+  const over = job.expected_s ? job.seconds - job.expected_s : 0, fill = el("i");
+  if (job.expected_s) fill.style.width = `${Math.min(100, 100 * job.seconds / job.expected_s)}%`;
+  const uses = job.cpu == null ? "Not measured yet" : `Uses ${size(job.cpu, job.memory_gb)}`;
+  const node = item(job, job.command, span(job.seconds) + (job.expected_s ? ` of about ${span(job.expected_s)}` : ""),
+    [over > 0 && flag(`▲ Over by ${span(over)}`, true), inside(job)].filter(Boolean),
+    job.expected_s && el("div", "track", fill), el("p", "use", `${uses}. Needs ${size(job.need_cpu, job.need_memory_gb)}.`));
+  if (over > 0) node.classList.add("over");
+  return node;
+};
+const waitingJob = job => item(job, job.command, `Waited ${span(job.seconds)}`,
+  [job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean),
+  el("p", "why", job.why[0].toUpperCase() + job.why.slice(1) + "."), el("p", "use", `Size ${size(job.need_cpu, job.need_memory_gb)}`));
+const reservation = r => item(r, size(r.cpu, r.memory_gb), (r.starts_in_s ? `Starts in ${span(r.starts_in_s)}, ends` : "Ends") + ` in ${span(r.ends_in_s)}`, []);
+
+const section = (name, items, make, empty) => items.length
+  ? [el("h2", "", `${name} `, el("span", "", String(items.length))), el("ol", "", ...items.map(make))]
+  : empty ? [el("h2", "", name), el("p", "card empty", empty)] : [];
+
+const show = s => {
+  meters.forEach(update => update(s));
+  $("critical").hidden = !s.memory_critical;
+  const { running, waiting, reservations } = s;
+  const words = [running.length ? `${running.length} running` : waiting.length ? "Nothing running" : "Nothing is running"];
+  if (waiting.length) words.push(`${waiting.length} waiting`);
+  set($("headline"), words.join(", "));
+  document.title = running.length || waiting.length ? `${words.join(", ")} · System Controller` : "System Controller";
+  $("lists").replaceChildren(
+    ...section("Running", running, runningJob, "No heavy jobs right now. They show up here when an agent starts one."),
+    ...section("Waiting", waiting, waitingJob), ...section("Reservations", reservations, reservation));
+  $("data").hidden = false;
+};
+
+let last = null, timer = 0;
+const clock = time => time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const poll = async () => {
+  clearTimeout(timer);
+  try {
+    const reply = await fetch("/status", { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!reply.ok) throw new Error(reply.status);
+    show(await reply.json());
+    last = new Date();
+    set($("updated"), `Updated ${clock(last)}`);
+    $("down").hidden = true;
+    document.body.classList.remove("old");
+  } catch {
+    set($("headline"), "The service does not answer");
+    document.title = "No answer · System Controller";
+    set($("updated"), "");
+    set($("down"), last ? `▲ This is the last good data, from ${clock(last)}. Heavy jobs share two slots until the service is back.`
+      : "▲ No data yet. Heavy jobs share two slots until the service is back.");
+    $("down").hidden = false;
+    document.body.classList.add("old");
+  }
+  clearTimeout(timer);
+  if (!document.hidden) timer = setTimeout(poll, 3000);
+};
+document.addEventListener("visibilitychange", () => document.hidden ? clearTimeout(timer) : poll());
+poll();
+</script>
+</body>
+</html>

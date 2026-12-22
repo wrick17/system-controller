@@ -1,0 +1,2 @@
+#!/usr/bin/env -S bun --config=/dev/null --tsconfig-override=/dev/null --no-env-file --no-install
+import "./src/cli.ts";

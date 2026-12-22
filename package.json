@@ -1,0 +1,17 @@
+{
+  "name": "system-controller",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "scripts": {
+    "verify": "bun fmt --check src package.json tsconfig.json && bun lint --deny-warnings src && bun check && bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  },
+  "prettier": {
+    "printWidth": 120
+  }
+}
