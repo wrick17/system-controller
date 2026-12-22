@@ -13,6 +13,7 @@ export type Job = Candidate & {
   note: string | null;
   fingerprint: string;
   command: string;
+  updated?: boolean; // set_minutes gave the expected time
   state: "wait" | "run" | "cancelled";
   started: number;
   last_claim: number;

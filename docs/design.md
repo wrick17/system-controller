@@ -59,7 +59,7 @@ and capacity is never given to a caller that has gone away.
 - A waiting job counts as listening while its wrapper is alive and it asked in the last 10 seconds. Otherwise it blocks
   nobody, but its entry stays until 10 minutes after its last claim. A new claim with the same thread, session, folder and command
   takes over the oldest such entry and keeps its arrival time and a move to the front. Everything else comes from the new claim, such as `high` and the needs;
-  an empty note keeps the old one, and a claim without minutes keeps the old expected time. A listening or cancelled entry is never taken over.
+  an empty note keeps the old one, and a claim without minutes keeps a time from `set_minutes`. A listening or cancelled entry is never taken over.
 - A cancelled waiting entry answers `cancelled` to its claim ID until 10 minutes after its last claim.
 - Entries are in SQLite. After a restart the service checks every PID again. A damaged database is moved aside, and the service
   starts with an empty one.

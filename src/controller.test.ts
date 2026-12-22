@@ -95,6 +95,31 @@ test("a given-up place blocks nobody and only the matching claim takes it over",
   expect((await claim("third", { command: "make" })).ticket).not.toBe(first.ticket);
   mac.advance(601);
   expect(await tickets("waiting")).toEqual([]);
+  // A retry takes a fresh estimate, unless set_minutes gave the old one.
+  mac.add(70, 1, 1, String(mac.now));
+  await state("other-run", { pid: 70, command: "slow", running: true });
+  mac.advance(900);
+  const ticket = (await claim("retry", { cpu: 5, command: "slow" })).ticket!;
+  const expected = async () =>
+    (await status()).waiting.map((e) => [e.ticket, e.expected_s && Math.round(e.expected_s)]);
+  expect(await expected()).toEqual([[ticket, null]]);
+  mac.advance(1200 - (mac.now - Number(mac.start(70))));
+  await end("other-run");
+  await claim("retry-2", { cpu: 5, command: "slow" });
+  expect(await expected()).toEqual([[ticket, 1200]]);
+  controller.setMinutes({ ticket, minutes: 3 });
+  controller.db.close();
+  controller = open();
+  for (const [id, minutes, seconds] of [
+    ["retry-3", null, 180],
+    ["retry-4", null, 180],
+    ["retry-5", 5, 300],
+    ["retry-6", null, 1200],
+  ] as const) {
+    mac.advance(11);
+    await claim(id, { cpu: 5, command: "slow", minutes });
+    expect(await expected()).toEqual([[ticket, seconds]]);
+  }
 });
 
 test("first job, minimum budget, and critical memory", async () => {
