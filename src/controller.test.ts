@@ -14,6 +14,7 @@ let folder: string, mac: Fake, controller: Controller;
 const digest = (command: string) => createHash("sha256").update(command).digest("hex");
 const open = (
   title: ConstructorParameters<typeof Controller>[4] = async (thread) => ({ title: thread, parent: null }),
+  titleLimit?: () => Promise<void>,
 ) =>
   new Controller(
     mac,
@@ -21,6 +22,8 @@ const open = (
     () => mac.now,
     async () => mac.advance(0.25),
     title,
+    undefined,
+    titleLimit,
   );
 beforeEach(() => {
   folder = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "unit-"));
@@ -520,6 +523,35 @@ test("a failed title lookup is tried again after 30 seconds, a good one is kept 
   } finally {
     time.mockRestore();
   }
+});
+
+test("slow title lookups do not hold up a reply, and at most 8 run at the same time", async () => {
+  const answers: (() => void)[] = [];
+  let slow = true,
+    active = 0,
+    most = 0;
+  controller.db.close();
+  controller = open(
+    async (thread) => {
+      most = Math.max(most, ++active);
+      if (slow) await new Promise<void>((resolve) => answers.push(resolve));
+      active--;
+      return { title: "Title of " + thread, parent: null };
+    },
+    () => (slow ? Bun.sleep(1) : new Promise(() => {})),
+  );
+  const threads = Array.from({ length: 20 }, (_, i) => "t" + i);
+  for (const thread of threads) await state(thread, { thread, running: true });
+  const replies = await Promise.all([status(), status()]);
+  const titles = () => replies.map((reply) => reply.running.map((job) => job.title));
+  const none = threads.map(() => null);
+  expect(titles()).toEqual([none, none]);
+  expect(answers).toHaveLength(8);
+  slow = false;
+  for (const answer of answers) answer();
+  expect((await status()).running.map((job) => job.title)).toEqual(threads.map((thread) => "Title of " + thread));
+  expect(titles()).toEqual([none, none]);
+  expect(most).toBe(8);
 });
 
 test("default reserve scales with available hardware", () => {

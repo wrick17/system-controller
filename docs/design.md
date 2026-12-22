@@ -181,7 +181,8 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 - Plain HTML, CSS and JavaScript in one file, with nothing loaded from the network. Labels and notes come from other agents, so they are inserted
   as text only, and the reply has a strict `Content-Security-Policy`.
 - Thread titles are looked up by the service and cached, so that the page and `status` share them. A title is kept for 5 minutes. A failed lookup
-  is tried again after 30 seconds.
+  is tried again after 30 seconds. A reply waits at most 2 seconds for titles, then shows thread IDs. Slower lookups fill the cache for the next
+  reply. At most 8 run at the same time.
 
 ## MCP tools
 

@@ -46,6 +46,7 @@ export class Controller {
   private baseline?: Promise<rules.Reading>;
   private lastStop = -Infinity;
   private titles = new Map<string, { until: number; value: Promise<ThreadTitle | null> }>();
+  private lookups = new Set<Promise<ThreadTitle | null>>();
 
   constructor(
     readonly machine: rules.Machine,
@@ -54,6 +55,7 @@ export class Controller {
     private pause = () => Bun.sleep(250),
     private title: Title = threadTitle,
     readonly kept: rules.Pair = rules.defaultReserve(machine.total),
+    private titleLimit = () => Bun.sleep(2000),
   ) {
     this.limit = rules.combine(machine.total, kept, (t, k) => t - k);
     const { db, ticket, entries } = openState(folder);
@@ -600,31 +602,36 @@ export class Controller {
     const now = performance.now(),
       items = [...status.running, ...status.waiting, ...status.reservations];
     for (const [thread, cached] of this.titles) if (now >= cached.until) this.titles.delete(thread);
+    let late = false;
     const resolve = async (thread: string) => {
+      while (!this.titles.has(thread) && this.lookups.size >= 8) await Promise.race(this.lookups);
       const known = this.titles.get(thread);
       if (known) return known.value;
-      const value = Promise.resolve()
+      if (late) return null;
+      const value: Promise<ThreadTitle | null> = Promise.resolve()
         .then(() => this.title(thread))
-        .catch(() => null);
+        .catch(() => null)
+        .then((found) => {
+          this.lookups.delete(value);
+          // A failed lookup may work soon, for example when the Mac is less busy.
+          if (!found) entry.until = performance.now() + 30_000;
+          return found;
+        });
       const entry = { until: now + 300_000, value };
       this.titles.set(thread, entry);
-      const found = await value;
-      // A failed lookup may work soon, for example when the Mac is less busy.
-      if (!found) entry.until = performance.now() + 30_000;
-      return found;
+      this.lookups.add(value);
+      return value;
     };
-    let i = 0;
-    await Promise.all(
-      items.slice(0, 8).map(async () => {
-        for (let item = items[i++]; item; item = items[i++]) {
-          if (!item.thread) continue;
-          const known = await resolve(item.thread);
-          if (!known) continue;
-          const parent = known.parent ? await resolve(known.parent) : null;
-          item.title = parent?.title ? known.title + " (sub-agent of " + parent.title + ")" : known.title;
-        }
-      }),
-    );
+    const named = items.map(async (item) => {
+      const known = item.thread ? await resolve(item.thread) : null;
+      if (!known || late) return;
+      item.title = known.title;
+      const parent = known.parent ? await resolve(known.parent) : null;
+      if (parent?.title && !late) item.title = known.title + " (sub-agent of " + parent.title + ")";
+    });
+    // Lookups that are still running fill the cache for the next reply. They no longer change this one.
+    await Promise.race([Promise.all(named), this.titleLimit()]);
+    late = true;
     return status;
   }
 }
