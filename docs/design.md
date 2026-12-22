@@ -59,7 +59,7 @@ and capacity is never given to a caller that has gone away.
 - A waiting job counts as listening while its wrapper is alive and it asked in the last 10 seconds. Otherwise it blocks
   nobody, but its entry stays until 10 minutes after its last claim. A new claim with the same thread, session, folder and command
   takes over the oldest such entry and keeps its arrival time and a move to the front. Everything else comes from the new claim, such as `high` and the needs;
-  an empty note keeps the old one. A listening or cancelled entry is never taken over.
+  an empty note keeps the old one, and a claim without minutes keeps the old expected time. A listening or cancelled entry is never taken over.
 - A cancelled waiting entry answers `cancelled` to its claim ID until 10 minutes after its last claim.
 - Entries are in SQLite. After a restart the service checks every PID again. A damaged database is moved aside, and the service
   starts with an empty one.
@@ -110,7 +110,9 @@ when they run the same command in the same folder.
 ## Time
 
 Expected duration = what the agent said, else the median of the last 5 runs of the same command. "Same command" means the
-same fingerprint in the same folder. It is one lookup, with no guess from other folders. A job that runs longer is flagged only.
+same fingerprint in the same folder. It is one lookup, with no guess from other folders. It is an estimate,
+not a limit: a job that runs longer continues, and is shown as "5m, expected about 2m". `set_minutes` updates it for a waiting or running job.
+It counts from the start of the job, and the new value lasts like a note.
 
 ## What is stored about a command
 
@@ -193,6 +195,7 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 | `reserve` | cpu, memory_gb, minutes, note, starts_in_minutes, agent, thread | Ticket, or why it was refused |
 | `cancel_reservation` | ticket | Whether it was cancelled |
 | `set_note` | ticket, note | Replaces the note of the agent's own job or reservation |
+| `set_minutes` | ticket, minutes | Updates the expected total run time of the agent's own job |
 
 `front` is not an MCP tool: only the user moves a job to the front, with the command.
 
@@ -277,4 +280,4 @@ from the archive.
 `system-controller status | front TICKET | cancel TICKET | install | uninstall | serve`
 
 `status` shows capacity, background and swap in use, such as "Swap: 3.6 of 12 GB". It also shows, for each job:
-agent, thread title, folder, command, cores and memory now, time run, time left or time over, and who is waiting and why. Thread titles come from the T3 command line when it is available.
+agent, thread title, folder, command, cores and memory now, time run, expected time, time left, and who is waiting and why. Thread titles come from the T3 command line when it is available.

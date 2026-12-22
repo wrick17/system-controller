@@ -166,13 +166,23 @@ test("dead wrappers and reused PIDs are removed", async () => {
 test("restart keeps live jobs and waiting places", async () => {
   await state("live", { pid: 50, cpu: 5 });
   await state("dead", { pid: 51, cpu: 5 });
-  const waiting = (await claim("waiting", { cpu: 9 })).ticket;
+  const waiting = (await claim("waiting", { cpu: 9, minutes: 5 })).ticket;
+  controller.setMinutes({ ticket: 1, minutes: 7 });
+  controller.setMinutes({ ticket: waiting, minutes: 3 });
+  for (const minutes of [0, "5", undefined, 100_001])
+    expect(() => controller.setMinutes({ ticket: 1, minutes })).toThrow("minutes must be a number above 0");
+  expect(() => controller.setMinutes({ ticket: 99, minutes: 5 })).toThrow("ticket 99 is not a waiting or running job");
   mac.rows.delete(51);
   controller.db.close();
   controller = open();
   expect(await tickets("running")).toEqual([1]);
   expect(await state("live", { pid: 50 })).toBe("run");
-  expect((await claim("waiting")).ticket).toBe(waiting);
+  const again = await claim("waiting", { minutes: 5 });
+  expect(again).toMatchObject({ ticket: waiting, next_free_s: 420 });
+  expect(again.running?.[0]).toEndWith(", 0s of about 7m");
+  expect((await status()).waiting[0].expected_s).toBe(180);
+  mac.advance(500);
+  expect((await claim("waiting")).running?.[0]).toEndWith(", 8m, expected about 7m");
 });
 
 test("late registration is always accepted once", async () => {
@@ -275,7 +285,11 @@ test("future reservations block only jobs that overlap them", async () => {
   });
   expect(await state("short", { cpu: 8, minutes: 15 })).toBe("run");
   await end("short");
-  expect((await claim("long", { cpu: 8, minutes: 30 })).why).toBe("needs 8 cores, 2 free");
+  const long = await claim("long", { cpu: 8, minutes: 30 });
+  expect(long.why).toBe("needs 8 cores, 2 free");
+  controller.setMinutes({ ticket: long.ticket, minutes: 15 });
+  expect(await state("long")).toBe("run");
+  await end("long");
   for (let i = 0; i < 240; i++) {
     mac.advance(5);
     await claim("early");

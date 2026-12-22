@@ -153,6 +153,7 @@ test("MCP handshake and tools round trip", async () => {
     "reserve",
     "cancel_reservation",
     "set_note",
+    "set_minutes",
   ]);
   expect(await call("unknown")).toMatchObject({ code: -32601 });
   for (const method of ["GET", "DELETE"]) expect((await request("/mcp", undefined, { method })).status).toBe(405);
@@ -172,6 +173,10 @@ test("MCP handshake and tools round trip", async () => {
   expect((await tool("check_fit", { cpu: 8 })).text).toContain("would wait: needs 8 cores, 2 free");
   await tool("set_note", { ticket: 1, note: "second try" });
   expect((await tool("usage")).text).toContain("Note: second try");
+  expect(await tool("set_minutes", { ticket: 1, minutes: 5 })).toEqual({
+    text: "ticket 1 is not a waiting or running job; the end of a reservation is fixed",
+    failed: true,
+  });
   expect(await tool("cancel_reservation", { ticket: 1 })).toEqual({
     text: "Reservation 1 is cancelled.",
     failed: false,

@@ -60,7 +60,6 @@ li, dt, dd, p { overflow-wrap: anywhere; }
 .swap .track i { background: var(--soft); }
 .over .track i { background: var(--warn); }
 .flag { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
-.flag.warn { background: var(--warn-tint); border-color: var(--warn); }
 .why { margin-top: 4px; }
 summary { width: fit-content; margin-top: 4px; border-radius: 4px; font-size: 13px; color: var(--soft); cursor: pointer; }
 summary:focus-visible { outline: 2px solid var(--agents); outline-offset: 2px; }
@@ -157,7 +156,7 @@ const makeMeter = (key, name, unit) => {
 };
 const meters = [makeMeter("cpu", "Cores", "cores"), makeMeter("memory_gb", "Memory", "GB")];
 
-const flag = (text, warn) => el("span", warn ? "flag warn" : "flag", text);
+const flag = text => el("span", "flag", text);
 // Cards stay in the page by ticket, so an open one stays open and keeps the focus when the data refreshes.
 const cards = new Map();
 const card = ticket => {
@@ -179,14 +178,12 @@ const item = (job, kind, title, time, flags, track, ...details) => {
 const inside = job => job.reservation && flag(`reservation #${job.reservation}`);
 
 const runningJob = job => {
-  const over = job.expected_s ? job.seconds - job.expected_s : 0, done = el("i");
+  const done = el("i");
   if (job.expected_s) done.style.width = `${Math.min(100, 100 * job.seconds / job.expected_s)}%`;
   const uses = job.cpu == null ? "Not measured yet" : `Uses ${size(job.cpu, job.memory_gb)}`;
-  const node = item(job, "job", job.command, span(job.seconds) + (job.expected_s ? ` of about ${span(job.expected_s)}` : ""),
-    [over > 0 && flag(`▲ Over by ${span(over)}`, true), inside(job)].filter(Boolean),
+  const expected = job.expected_s ? (job.seconds > job.expected_s ? ", expected about " : " of about ") + span(job.expected_s) : "";
+  return item(job, "job", job.command, span(job.seconds) + expected, [inside(job)].filter(Boolean),
     job.expected_s && el("div", "track", done), el("p", "use", `${uses}. Needs ${size(job.need_cpu, job.need_memory_gb)}.`));
-  node.classList.toggle("over", over > 0);
-  return node;
 };
 const waitingJob = job => item(job, "job", job.command, `Waited ${span(job.seconds)}`,
   [job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean), null,

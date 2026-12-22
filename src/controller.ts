@@ -377,7 +377,8 @@ export class Controller {
               !this.listening(e, now),
           )
           .sort((a, b) => a.arrived - b.arrived)[0];
-        if (e) Object.assign(e, fields, { note: fields.note || e.note });
+        if (e)
+          Object.assign(e, fields, { note: fields.note || e.note, expected: minutes ? fields.expected : e.expected });
         else {
           if (running) started = Number(pid_start);
           e = {
@@ -477,6 +478,13 @@ export class Controller {
     return this.step(() => {
       const e = this.find(body, ["wait", "run", "reservation"], "a job or a reservation");
       e.note = note(body.note);
+      return { ticket: e.ticket };
+    });
+  }
+  setMinutes(body: Body) {
+    return this.step(() => {
+      const e = this.find(body, ["wait", "run"], "a waiting or running job; the end of a reservation is fixed");
+      if (rules.isJob(e)) e.expected = positive(body.minutes, "minutes", 100_000) * 60;
       return { ticket: e.ticket };
     });
   }

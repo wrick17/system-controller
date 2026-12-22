@@ -11,11 +11,8 @@ const note = (item: { note: string | null }) => (item.note ? `. Note: ${item.not
 export function oneLine(job: Omit<Status["waiting"][number], "title" | "why">) {
   let time = span(job.seconds);
   if (job.state !== "run") time = `waited ${time}`;
-  else if (job.expected_s) {
-    const over = job.seconds - job.expected_s,
-      expected = span(job.expected_s);
-    time += over > 0 ? `, ${span(over)} over the expected ${expected}` : ` of about ${expected}`;
-  }
+  else if (job.expected_s)
+    time += (job.seconds > job.expected_s ? ", expected about " : " of about ") + span(job.expected_s);
   const priority = job.high ? ", high" : "",
     front = job.front ? ", moved to the front" : "";
   return `#${job.ticket} ${job.agent} ${job.command} in ${job.folder}, ${time}${priority}${front}${note(job)}`;

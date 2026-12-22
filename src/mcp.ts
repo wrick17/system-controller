@@ -74,6 +74,13 @@ const tools = [
     ["ticket", "note"],
     (c, b) => "The note of ticket " + c.setNote(b).ticket + " is replaced.",
   ),
+  tool(
+    "set_minutes",
+    "Update the expected run time of your own waiting or running job. Use it when the job will clearly take longer or shorter than expected, so that other agents can plan. Minutes are the total run time counted from the start of the job, the same as `heavy --minutes`, not the time left. It is an estimate: it never stops the job. It does not work for a reservation. Never change another agent's job.",
+    { ticket: { type: "integer" }, minutes: numeric("Expected total run time, counted from the start of the job") },
+    ["ticket", "minutes"],
+    (c, b) => "The expected time of ticket " + c.setMinutes(b).ticket + " is updated.",
+  ),
 ];
 const schemas = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 const rpc = (id: unknown) => ({ jsonrpc: "2.0", id });
