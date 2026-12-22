@@ -11,8 +11,18 @@ const libc = dlopen("/usr/lib/libSystem.B.dylib", {
   fcntl: { args: ["i32", "i32", "i32"], returns: "i32" },
   execvp: { args: ["ptr", "ptr"], returns: "i32" },
   signal: { args: ["i32", "ptr"], returns: "ptr" },
+  setenv: { args: ["ptr", "ptr", "i32"], returns: "i32" },
+  unsetenv: { args: ["ptr"], returns: "i32" },
 }).symbols;
 const { env } = process;
+// The packaged launcher hides BUN_OPTIONS from this program. The job gets it back, also through execvp.
+const hidden = env.SYSTEM_CONTROLLER_BUN_OPTIONS;
+if (hidden !== undefined) {
+  env.BUN_OPTIONS = hidden;
+  delete env.SYSTEM_CONTROLLER_BUN_OPTIONS;
+  libc.setenv(Buffer.from("BUN_OPTIONS\0"), Buffer.from(hidden + "\0"), 1);
+  libc.unsetenv(Buffer.from("SYSTEM_CONTROLLER_BUN_OPTIONS\0"));
+}
 const maxReply = 256 * 1024;
 const usage = "usage: heavy [options] [--] [command ...]";
 const help = `${usage}

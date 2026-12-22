@@ -1,8 +1,19 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { userInfo } from "node:os";
 import { Controller } from "./controller";
-import { LABEL, launcher, launchers, mcpCommands, plist } from "./install";
+import {
+  installedReserve,
+  LABEL,
+  launcher,
+  launchers,
+  mcpCommands,
+  plist,
+  programs,
+  recover,
+  removeOldVersions,
+  write,
+} from "./install";
 import { Mac } from "./mac";
 import { object } from "./input";
 import { defaultReserve, type Pair } from "./rules";
@@ -23,7 +34,7 @@ const help = `Decides when heavy agent jobs may start on this Mac, and shows who
   system-controller uninstall        stop the service and remove it from login; the data stays
   system-controller serve            run the service in this terminal
 
-Both install and serve accept --keep-cores N and --keep-memory GB.
+Both install and serve accept --keep-cores N and --keep-memory GB. Without them, install keeps the installed values.
 The dashboard is at http://localhost:47114. docs/design.md is the contract.`;
 
 function reserve(args: string[], total: Pair): Pair {
@@ -74,45 +85,85 @@ function prepare() {
 const launchctl = (...args: string[]) => Bun.spawnSync(["/bin/launchctl", ...args], { stdout: "pipe", stderr: "pipe" });
 const domain = () => "gui/" + process.getuid!();
 
-async function install(args: string[]) {
-  reserve(args, new Mac().total);
-  prepare();
-  launchers(home, realpathSync(process.execPath), true);
-  mkdirSync(dirname(launchAgent), { recursive: true });
-  writeFileSync(
-    launchAgent,
-    plist(launcher(home, "system-controller"), join(data, "service.log"), args, {
-      SYSTEM_CONTROLLER_DIR: data,
-      SYSTEM_CONTROLLER_PORT: String(port),
-    }),
-  );
+async function start() {
   launchctl("bootout", domain() + "/" + LABEL);
   let why = "";
   for (let attempt = 0; attempt < 10; attempt++) {
     const result = launchctl("bootstrap", domain(), launchAgent);
-    if (!result.exitCode) {
-      for (let wait = 0; wait < 20; wait++) {
-        try {
-          const response = await fetch(url + "/status", { proxy: "", signal: AbortSignal.timeout(500) });
-          if (response.ok) {
-            await response.json();
-            console.log(
-              "Installed. It runs now and at every login. See it with: system-controller status\n\n" +
-                mcpCommands(true, port),
-            );
-            return;
-          }
-        } catch {
-          /* The service may still be starting. */
-        }
-        await Bun.sleep(250);
-      }
-      throw new Error("launchctl loaded the service, but /status did not answer. See " + join(data, "service.log"));
-    }
+    if (!result.exitCode) return;
     why = result.stderr.toString().trim();
     await Bun.sleep(1000);
   }
   throw new Error("launchctl could not start it: " + why);
+}
+
+const probe = () => fetch(url + "/status", { proxy: "", signal: AbortSignal.timeout(500) });
+
+async function portIsFree() {
+  for (let wait = 0; wait < 12; wait++) {
+    try {
+      await (await probe()).body?.cancel();
+    } catch (error) {
+      // A slow answer is still an answer.
+      if (!(error instanceof Error && error.name === "TimeoutError")) return;
+    }
+    await Bun.sleep(250);
+  }
+  throw new Error("another System Controller uses port " + port + ". Stop it, then install again");
+}
+
+async function answers() {
+  for (let wait = 0; wait < 20; wait++) {
+    try {
+      const response = await probe();
+      if (response.ok) {
+        await response.json();
+        return;
+      }
+    } catch {
+      /* The service may still be starting. */
+    }
+    await Bun.sleep(250);
+  }
+  throw new Error("launchctl loaded the service, but /status did not answer. See " + join(data, "service.log"));
+}
+
+async function install(args: string[]) {
+  if (!args.length) args = installedReserve(launchAgent);
+  reserve(args, new Mac().total);
+  prepare();
+  const previous = existsSync(launchAgent) ? readFileSync(launchAgent) : undefined;
+  const restore = launchers(home, realpathSync(process.execPath), true);
+  try {
+    mkdirSync(dirname(launchAgent), { recursive: true });
+    write(
+      launchAgent,
+      plist(launcher(home, "system-controller"), join(data, "service.log"), args, {
+        SYSTEM_CONTROLLER_DIR: data,
+        SYSTEM_CONTROLLER_PORT: String(port),
+      }),
+      true,
+      0o644,
+    );
+    launchctl("bootout", domain() + "/" + LABEL);
+    await portIsFree();
+    await start();
+    await answers();
+  } catch (error) {
+    restore();
+    if (previous) {
+      await recover(() => write(launchAgent, previous, true, 0o644));
+      await recover(start);
+    } else {
+      launchctl("bootout", domain() + "/" + LABEL);
+      await recover(() => rmSync(launchAgent, { force: true }));
+    }
+    throw error;
+  }
+  removeOldVersions(home);
+  console.log(
+    "Installed. It runs now and at every login. See it with: system-controller status\n\n" + mcpCommands(true, port),
+  );
 }
 
 function uninstall() {
@@ -121,6 +172,7 @@ function uninstall() {
     throw new Error("launchctl could not stop it: " + result.stderr.toString().trim());
   rmSync(launchAgent, { force: true });
   launchers(home, "", false);
+  rmSync(programs(home), { recursive: true, force: true });
   console.log("Removed. The data is still in " + data + "\n\n" + mcpCommands(false, port));
 }
 

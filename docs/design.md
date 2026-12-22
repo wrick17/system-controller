@@ -3,12 +3,13 @@
 One local service decides when heavy agent jobs may start on a Mac. `heavy`, the command in this repository that runs a job, asks it before each job.
 It is a thin tracker: a shared record of who uses what, plus simple arithmetic on it. It knows nothing about projects and does not judge
 whether a job is useful, repeated or the right size. Folder and command are labels. `heavy` does the waiting and enforcing.
-Bun 1.5 or later runs `system-controller` through a user LaunchAgent.
+Bun runs `system-controller` through a user LaunchAgent. A release brings its own Bun. A source checkout needs Bun 1.5 or later.
 
 ## Where it runs
 
 On any Mac, and optional. Each Mac has its own copy and shares nothing. Installing is a deliberate step. After `uninstall`, or without an
 install, `~/.local/bin/heavy` does not exist, the agents' hook does nothing, and heavy commands run as usual. `install` refuses on other systems.
+Releases support only Apple silicon.
 
 ## Capacity
 
@@ -19,7 +20,8 @@ install, `~/.local/bin/heavy` does not exist, the agents' hook does nothing, and
 | Need of a job nobody has measured or described | 4 cores, 2 GB |
 
 - `install --keep-cores N --keep-memory GB` changes what is kept free. The values are arguments of the service in the LaunchAgent, so
-  running `install` again changes them. There is no settings file.
+  running `install` again changes them. `install` without these flags keeps the values of the existing LaunchAgent. When only one flag is given,
+  the other value returns to its default. `uninstall` removes the LaunchAgent, so the next `install` uses the defaults. There is no settings file.
 - `background` = everything the Mac uses now, minus what registered jobs use now. CPU is smoothed over about 15 seconds.
 - `budget` = max(always available, total - kept free - background), for CPU and memory separately.
   The minimum exists because background apps alone often use more than 18 GB, and agents must still progress.
@@ -189,9 +191,8 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 
 `heavy` lives in this repository. The agents' rules and the hook registration stay in the user's dotfiles and call `~/.local/bin/heavy`.
 `install` writes two small shell launchers, `~/.local/bin/heavy` and `~/.local/bin/system-controller`, that `exec` the absolute path of Bun
-with the program in this repository. So they work whatever `PATH` an agent has. For a Homebrew Bun the path is the stable link, not the versioned
-folder. If the stored Bun is gone, a launcher uses the `bun` on `PATH`, else it says to run `install` again. The LaunchAgent starts the
-`system-controller` launcher, so there is one place that knows where Bun is.
+with the program. So they work whatever `PATH` an agent has. The LaunchAgent starts the `system-controller` launcher, so there is one place that
+knows where Bun is. [Releases and installs](#releases-and-installs) describes the two kinds of launcher.
 
 - `heavy --hook` is the PreToolUse hook: it refuses common heavy commands that skip `heavy`. Any error in it lets the command through.
 
@@ -210,6 +211,56 @@ folder. If the stored Bun is gone, a launcher uses the `bun` on `PATH`, else it 
 - When critical memory pressure lasts 3 checks it asks `/yield` at each check, and keeps running while the answer is `stop: false`. Without an
   answer it stops the job after 8 critical checks in a row, or after 3 for a job on the second slot that the service never accepted.
 - `/end` is best effort; the PID check covers a lost one.
+
+## Releases and installs
+
+A release has three files: `system-controller-macos-arm64.tar.xz`, its `.sha256` checksum, and `install.sh`. The archive has one folder,
+`system-controller-<tag>`, with three files:
+
+| File | Content |
+|---|---|
+| `bun` | The official Bun that built the two programs, unchanged |
+| `system-controller.aot` | `src/cli.ts`, compiled to machine code, with the dashboard |
+| `heavy.aot` | `src/heavy-hook.ts` and `src/heavy.ts`, compiled to machine code |
+
+Compiled programs use less CPU and memory than the source, because Bun does not parse or compile anything while they run. A program file runs only
+on the exact Bun version that built it, so the archive includes that Bun. One executable per program would be simpler to ship, but it would lose
+the Developer ID signature of Bun, and macOS starts it about 60 ms slower on the Mac where we measured it.
+
+### The installer
+
+`install.sh` refuses when `HOME` is not the home folder of the account, because the program always installs into the home folder of the account. It
+downloads the archive and the checksum of the latest release to a temporary folder. It checks the checksum and the signature of Bun, and
+moves the folder to `~/.local/share/system-controller/system-controller-<tag>-<random>`. Then it runs `install` from that folder. Each install gets
+a new folder, so it never overwrites a program that runs.
+
+- `install` writes the launchers and the LaunchAgent, stops the old service, starts the new one, and waits until `/status` answers. If another
+  service still answers on the port after the stop, such as `system-controller serve` in a terminal, `install` fails and says so.
+- After the answer, it removes the other `system-controller-*` folders in `~/.local/share/system-controller`. A `heavy` that runs from a removed
+  folder continues, because macOS keeps the open files until the process ends.
+- If the service does not start or answer, `install` puts back the previous launchers and LaunchAgent and starts the previous service. `install.sh`
+  then removes the new folder. After a failed first install, no launcher or LaunchAgent remains.
+- `uninstall` removes `~/.local/share/system-controller` and keeps the data.
+- `./system-controller install` in a source checkout does the same steps with launchers for the checkout. So a Mac can move from a release to the
+  source and back.
+
+### What a launcher isolates
+
+The folder and the environment of the caller must not change what `heavy` or the service runs.
+
+- The source launcher passes `--config=/dev/null --tsconfig-override=/dev/null --no-env-file --no-install` to Bun. For a Homebrew Bun its path is the
+  stable link, not the versioned folder. If the stored Bun is gone, the launcher uses the `bun` on `PATH`, else it says to run `install` again.
+- The packaged launcher needs no such flags, because a compiled program does not read `bunfig.toml`, `.env`, `tsconfig.json`, or `package.json` from
+  the folder of the caller. It never uses another Bun.
+- A compiled program does read `BUN_OPTIONS`, and some values stop it. The packaged launcher moves the value to `SYSTEM_CONTROLLER_BUN_OPTIONS`,
+  and `heavy` gives it back to the job as `BUN_OPTIONS`.
+
+### The release process
+
+A pushed tag that starts with `v` starts `.github/workflows/release.yml`. The first job runs `bun run verify`, `build.sh`, and `smoke.sh` with Bun
+1.5.0 on an Apple silicon runner. `build.sh` fails if its Bun does not have the signature of the Bun team. `smoke.sh` tests the programs from the
+archive. The second job publishes the release, and only that job can write to the repository. To move to a newer Bun, change `bun-version` in the
+workflow.
 
 ## Command
 

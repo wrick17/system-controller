@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { fstatSync, ftruncateSync, readFileSync } from "node:fs";
+import { fstatSync, ftruncateSync } from "node:fs";
+import html from "../dashboard.html" with { type: "text" };
 import { Controller, INTERVAL } from "./controller";
 import { object, Refused } from "./input";
 import { mcp, rpcError, VERSIONS } from "./mcp";
@@ -24,7 +25,7 @@ export function logError(where?: string, error?: unknown) {
   if (where) console.error(new Date().toISOString(), where, error instanceof Error ? error.name : "Error");
 }
 
-const page = readFileSync(new URL("../dashboard.html", import.meta.url), "utf8");
+const page = html as unknown as string; // The types of Bun describe every .html import as a bundle.
 const hash = (tag: string) =>
   createHash("sha256")
     .update(page.split("<" + tag + ">")[1].split("</" + tag + ">")[0])

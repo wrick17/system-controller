@@ -1,16 +1,34 @@
 # System Controller
 
-System Controller shares a Mac's CPU and memory between coding agents. It is optional, and each Mac has its own copy. It requires macOS and Bun 1.5 or later. Tested on one Apple silicon Mac.
+System Controller shares a Mac's CPU and memory between coding agents. It is optional, and each Mac has its own copy. It requires a Mac with Apple silicon. Tested on one Mac.
+
+## Install or update
+
+Run the same command to install System Controller and to update it later.
 
 ```sh
-./system-controller install
-./system-controller install --keep-cores 4 --keep-memory 6
-./system-controller uninstall
+curl -fsSL https://github.com/wrick17/system-controller/releases/latest/download/install.sh | sh
 ```
 
-By default, the service keeps a quarter of the Mac's cores and memory free, rounded up. Use the second form to set your own reserve. Install starts the service at login and adds both commands to `~/.local/bin`. Uninstall removes those launchers and keeps the data.
+By default, the service keeps a quarter of the Mac's cores and memory free, rounded up. To set your own reserve, pass both values.
 
-Run `./system-controller install` again after moving this folder or changing your Bun installation.
+```sh
+curl -fsSL https://github.com/wrick17/system-controller/releases/latest/download/install.sh | sh -s -- --keep-cores 4 --keep-memory 6
+```
+
+An update without these values keeps the reserve you already have. If you pass only one value, the other returns to its default. To change the reserve without a download, run `system-controller install --keep-cores 4 --keep-memory 6`.
+
+The installer downloads the latest release and checks it before it changes anything. The download includes Bun, so you do not need to install Bun. Install starts the service at login and adds the `heavy` and `system-controller` commands to `~/.local/bin`. If an update fails, the installer puts the previous version back.
+
+## Uninstall
+
+```sh
+system-controller uninstall
+```
+
+This command stops the service and removes the programs and both commands. It keeps the data in `~/.local/state/system-controller`.
+
+## Use
 
 Open <http://localhost:47114> or run `system-controller status` to see running and waiting jobs. Use `system-controller front TICKET` or `system-controller cancel TICKET` to change the queue.
 
@@ -25,4 +43,19 @@ codex mcp add system_controller --url http://127.0.0.1:47114/mcp
 codex mcp remove system_controller
 ```
 
-For development, run `bun install` and `bun run verify`. To run in the foreground, use `./system-controller serve`. See [the design](docs/design.md) for the full contract.
+## Develop
+
+Development requires Bun 1.5 or later. Run `bun install` once, and run `bun run verify` to check a change. To run the service in the foreground, use `./system-controller serve`.
+
+To install the service from this folder instead of a release, run `./system-controller install`. It accepts the same reserve values. Run it again after you move this folder or change your Bun installation. To return to the release, run the install command at the top of this page.
+
+To publish a release, push a tag that starts with `v`.
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+GitHub Actions then tests the code, builds the archive, tests the archive, and publishes the release. To build and test the archive on your Mac, run `./build.sh v1.2.3` and then `./smoke.sh v1.2.3`.
+
+See [the design](docs/design.md) for the full contract.

@@ -11,8 +11,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { launcher, launchers, plist, ROOT } from "./install";
+import { dirname, join } from "node:path";
+import { installedReserve, launcher, launchers, plist, programs, removeOldVersions, ROOT } from "./install";
 import { Mac } from "./mac";
 
 const entry = join(ROOT, "system-controller");
@@ -109,6 +109,117 @@ test("launcher replacement uses the stable Homebrew path and falls back to PATH"
     expect(missing.stderr.toString()).toContain("install again");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform !== "darwin")(
+  "packaged launchers ignore the caller and give BUN_OPTIONS to the job",
+  () => {
+    const scratch = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "packaged-"));
+    try {
+      const home = join(scratch, "home ' space"),
+        caller = join(scratch, "caller"),
+        root = join(scratch, "program");
+      mkdirSync(caller);
+      mkdirSync(root);
+      const build = Bun.spawnSync(
+        [
+          ...[process.execPath, "build", "--compile", "--aot", "--no-compile-runtime"],
+          ...[join(ROOT, "src/heavy-hook.ts"), "--outfile", join(root, "heavy.aot")],
+        ],
+        { stdout: "ignore", stderr: "pipe" },
+      );
+      expect(build.exitCode, build.stderr.toString()).toBe(0);
+      writeFileSync(join(root, "system-controller.aot"), "");
+      writeFileSync(join(caller, "bunfig.toml"), 'preload = ["./malicious.ts"]\n');
+      writeFileSync(join(caller, "malicious.ts"), "console.log('unexpected preload');\n");
+      writeFileSync(join(caller, ".env"), "CONTROLLER_TEST_ENV=loaded\n");
+      const undo = launchers(home, process.execPath, true, root);
+      const script = 'echo "[$CONTROLLER_TEST_ENV][$BUN_OPTIONS][$SYSTEM_CONTROLLER_BUN_OPTIONS]"';
+      const options = "--config=bunfig.toml --preload=./malicious.ts";
+      for (const nested of [{}, { AGENT_HEAVY: "1" }]) {
+        const result = Bun.spawnSync([launcher(home, "heavy"), "--", "/bin/sh", "-c", script], {
+          cwd: caller,
+          env: {
+            PATH: "/usr/bin:/bin",
+            BUN_OPTIONS: options,
+            AGENT_HEAVY_DIR: join(scratch, "locks"),
+            SYSTEM_CONTROLLER_URL: "http://127.0.0.1:1",
+            ...nested,
+          },
+        });
+        expect(result.stdout.toString()).toBe(`[][${options}][]\n`);
+      }
+      undo();
+      expect(existsSync(launcher(home, "heavy"))).toBe(false);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== "darwin")("install finds the reserve flags of the LaunchAgent", () => {
+  const scratch = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "reserve-"));
+  try {
+    const agent = join(scratch, "agent.plist"),
+      flags = ["--keep-cores", "4", "--keep-memory", "6.5"];
+    expect(installedReserve(agent)).toEqual([]);
+    writeFileSync(agent, plist("/a & b/system-controller", "/log", flags, {}));
+    expect(installedReserve(agent)).toEqual(flags);
+    writeFileSync(agent, plist("/system-controller", "/log", [], {}));
+    expect(installedReserve(agent)).toEqual([]);
+    writeFileSync(agent, "damaged");
+    expect(installedReserve(agent)).toEqual([]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("a failed launcher write puts the finished one back", () => {
+  const scratch = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "partial-"));
+  try {
+    const complete = join(scratch, "complete"),
+      partial = join(scratch, "partial"),
+      command = launcher(scratch, "system-controller");
+    for (const file of [
+      join(complete, "system-controller"),
+      join(complete, "heavy"),
+      join(partial, "system-controller"),
+    ]) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "");
+    }
+    expect(() => launchers(scratch, process.execPath, true, partial)).toThrow("ENOENT");
+    expect(existsSync(command)).toBe(false);
+    launchers(scratch, process.execPath, true, complete);
+    const previous = readFileSync(command, "utf8");
+    expect(() => launchers(scratch, process.execPath, true, partial)).toThrow("ENOENT");
+    expect(readFileSync(command, "utf8")).toBe(previous);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("only old version folders are removed", () => {
+  const home = mkdtempSync(join(process.env.SYSTEM_CONTROLLER_DIR || tmpdir(), "versions-"));
+  try {
+    const current = join(programs(home), "system-controller-v2-b"),
+      outside = join(home, "outside");
+    removeOldVersions(home, current);
+    for (const folder of [
+      current,
+      join(programs(home), "system-controller-v1-a"),
+      join(programs(home), "notes"),
+      outside,
+    ])
+      mkdirSync(folder, { recursive: true });
+    writeFileSync(join(outside, "kept"), "");
+    symlinkSync(outside, join(programs(home), "system-controller-link"));
+    removeOldVersions(home, current);
+    expect(readdirSync(programs(home)).sort()).toEqual(["notes", "system-controller-v2-b"]);
+    expect(existsSync(join(outside, "kept"))).toBe(true);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
