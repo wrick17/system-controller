@@ -13,6 +13,7 @@ export type Job = Candidate & {
   note: string | null;
   fingerprint: string;
   command: string;
+  forced?: boolean; // the user started it from the dashboard, so only critical memory pressure holds it
   updated?: boolean; // set_minutes gave the expected time
   state: "wait" | "run" | "cancelled";
   started: number;
@@ -52,6 +53,8 @@ export const defaultReserve = ([cpu, memory]: Pair): Pair => [
   Math.max(1, Math.ceil(cpu / 4)),
   Math.max(2, Math.ceil(memory / 4)),
 ];
+// A job expected to end within this many seconds does not queue.
+export const SHORT = 60;
 export const UNITS = ["cores", "GB"] as const;
 export const dimensions = [0, 1] as const;
 export const combine = (a: Pair, b: Pair, f: (a: number, b: number) => number): Pair => [f(a[0], b[0]), f(a[1], b[1])];

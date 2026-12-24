@@ -16,6 +16,7 @@ const posts = new Map([
   ["/end", "end"],
   ["/yield", "yield"],
   ["/front", "front"],
+  ["/start", "start"],
   ["/cancel", "cancel"],
 ] as const);
 
@@ -70,8 +71,13 @@ export function serve(port: number, open: () => Controller) {
         const { headers: incoming, method } = req,
           url = new URL(req.url),
           path = url.pathname + url.search;
-        const host = incoming.get("host");
-        if ((host !== "127.0.0.1:" + server.port && host !== "localhost:" + server.port) || incoming.has("origin"))
+        const host = incoming.get("host"),
+          origin = incoming.get("origin");
+        // A browser sends an Origin with the POST of the dashboard. Pages from anywhere else stay refused.
+        if (
+          (host !== "127.0.0.1:" + server.port && host !== "localhost:" + server.port) ||
+          (origin !== null && origin !== "http://" + host)
+        )
           return errorReply("only local programs may ask", 403);
         if (method !== "POST") {
           if (path === "/mcp")

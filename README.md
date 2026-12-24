@@ -30,7 +30,9 @@ This command stops the service and removes the programs and both commands. It ke
 
 ## Use
 
-Open <http://localhost:47114> or run `system-controller status` to see running and waiting jobs. Use `system-controller front TICKET` or `system-controller cancel TICKET` to change the queue.
+Open <http://localhost:47114> or run `system-controller status` to see running and waiting jobs. For an urgent job, select **Start now** on the page: the job starts within seconds, ahead of the queue and even without enough free cores or memory. Use `system-controller front TICKET` or `system-controller cancel TICKET` to change the queue.
+
+Heavy jobs load the whole Mac for minutes, such as an app build for a simulator or builds of many projects. Agents run single lints, tests, type checks and builds directly. A job that `--minutes` or its last runs put at 1 minute or less starts without a queue.
 
 Run heavy jobs with `heavy [options] -- command args` or pass a shell script as one argument. Options are `--cpu N`, `--memory GB`, `--minutes N`, `--high`, `--note TEXT`, `--reservation ID`, and `--wait MINUTES`. `--minutes` is the expected run time, not a limit. An agent can update it later with the MCP tool `set_minutes`. When the service is unreachable, `heavy` uses two shared slots. Exit 75 means the job never started. Exit 76 means the job started and was stopped for memory pressure.
 

@@ -278,10 +278,13 @@ export class Controller {
     if (swap === null) return "swap use cannot be read";
     return swap < rules.SWAP_LIMIT ? null : `swap is at ${rules.number(swap)} of ${rules.SWAP_LIMIT} GB`;
   }
+  private get critical() {
+    return this.machine.critical() ? "memory pressure is critical" : null;
+  }
   private why(job: rules.Candidate, now: number) {
-    return this.machine.critical()
-      ? "memory pressure is critical"
-      : rules.shortage(job, this.running, this.reservations, this.use, this.budget, now, this.noSwap);
+    return (
+      this.critical ?? rules.shortage(job, this.running, this.reservations, this.use, this.budget, now, this.noSwap)
+    );
   }
   private line(now: number) {
     const reservations = this.reservations;
@@ -292,7 +295,13 @@ export class Controller {
       )
       .sort((a, b) => rules.order(rules.rank(a, reservations, now), rules.rank(b, reservations, now)));
   }
+  private short(expected: number | null) {
+    return expected !== null && expected <= rules.SHORT;
+  }
   private waitsFor(e: rules.Job, line: rules.Job[], now: number) {
+    // A short job keeps the start time and the room of its reservation.
+    if ((e.forced || (this.short(e.expected) && e.reservation === null)) && this.listening(e, now))
+      return this.critical;
     if (line.includes(e)) return this.why(e, now) || (line[0] === e ? null : "a job ahead of it must start first");
     if (!this.listening(e, now))
       return "its command stopped asking; it keeps its place for 10 minutes and blocks nobody";
@@ -314,6 +323,7 @@ export class Controller {
       reservation,
       folder: clean(folder),
       front: Boolean(e.front),
+      forced: Boolean(e.forced),
       need_cpu: e.need[0],
       need_memory_gb: e.need[1],
       seconds: Math.max(0, now - since),
@@ -476,6 +486,14 @@ export class Controller {
       return { ticket: e.ticket };
     });
   }
+  start(body: Body) {
+    return this.step((now) => {
+      const e = this.find(body, ["wait"], "a waiting job");
+      // At the front too, so that no other job starts before its next claim.
+      Object.assign(e, { forced: true, front: now });
+      return { ticket: e.ticket };
+    });
+  }
   setNote(body: Body) {
     return this.step(() => {
       const e = this.find(body, ["wait", "run", "reservation"], "a job or a reservation");
@@ -514,7 +532,7 @@ export class Controller {
       minutes = optionalNumber(body, "minutes", 100_000);
     return this.measured((now) => {
       const { need, expected } = this.estimate(asked, minutes);
-      const why = this.wouldWait(now, need, expected),
+      const why = this.short(expected) ? this.critical : this.wouldWait(now, need, expected),
         soon = this.nextFree(now);
       const about = `${rules.number(need[0])} cores and ${rules.number(need[1])} GB`;
       if (!why) return `Yes, a job that needs ${about} would start now.`;

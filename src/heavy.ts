@@ -28,7 +28,8 @@ const usage = "usage: heavy [options] [--] [command ...]";
 const help = `${usage}
 
 Run an argv command, a shell script as one argument, or a shell script from stdin.
-Heavy jobs wait for System Controller or a local slot, then run at low priority.
+For jobs that load the whole Mac for minutes. They wait for System Controller or a local
+slot, then run at low priority. A job expected to take at most 1 minute does not queue.
 Exit 75 means the job never started. Exit 76 means it was stopped for memory.
 
   -h, --help        show this help

@@ -23,7 +23,8 @@ hook() {
 }
 
 [ -z "$(hook 'git status')" ] || fail 'the hook refused a light command'
-hook 'bun test' | grep -q '"permissionDecision":"deny"' || fail 'the hook allowed a heavy command'
+[ -z "$(hook 'bun test')" ] || fail 'the hook refused a single test run'
+hook 'xcodebuild' | grep -q '"permissionDecision":"deny"' || fail 'the hook allowed a heavy command'
 if message=$(controller status 2>&1); then fail 'status found a service before the start'; fi
 echo "$message" | grep -q 'the service is not running' || fail "status said: $message"
 

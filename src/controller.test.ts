@@ -122,6 +122,41 @@ test("a given-up place blocks nobody and only the matching claim takes it over",
   }
 });
 
+test("a job the user starts skips the order, the budget and its reservation, but not critical memory", async () => {
+  await claim("running", { cpu: 10 });
+  await claim("first", { cpu: 5 });
+  const urgent = await claim("urgent", { cpu: 8 });
+  const later = await claim("later", { cpu: 5, reservation: await reserveTicket({ starts_in_minutes: 60 }) });
+  controller.start({ ticket: urgent.ticket });
+  controller.start({ ticket: later.ticket });
+  expect((await status()).waiting.map((e) => e.forced)).toContain(true);
+  mac.pressure = true;
+  expect((await claim("urgent")).why).toBe("memory pressure is critical");
+  mac.pressure = false;
+  expect(await state("urgent")).toBe("run");
+  expect(await state("later")).toBe("run");
+  expect(await state("first")).toBe("wait");
+  expect(() => controller.start({ ticket: urgent.ticket })).toThrow("is not a waiting job");
+});
+
+test("a job expected to take at most a minute does not queue", async () => {
+  await claim("running", { cpu: 10 });
+  expect(await state("long", { cpu: 5 })).toBe("wait");
+  expect(await state("two minutes", { cpu: 5, minutes: 2 })).toBe("wait");
+  mac.pressure = true;
+  expect((await claim("asked", { cpu: 5, minutes: 1 })).why).toBe("memory pressure is critical");
+  mac.pressure = false;
+  expect(await state("asked")).toBe("run");
+  expect(await controller.checkFit({ cpu: 5, minutes: 0.5 })).toStartWith("Yes");
+  controller.start({ ticket: (await claim("long")).ticket });
+  expect(await state("long")).toBe("run");
+  mac.advance(30);
+  await end("long");
+  expect(await state("again", { cpu: 5, command: "bun test long" })).toBe("run");
+  const later = await reserveTicket({ starts_in_minutes: 60, cpu: 1 });
+  expect(await state("reserved", { cpu: 1, minutes: 1, reservation: later })).toBe("wait");
+});
+
 test("first job, minimum budget, and critical memory", async () => {
   mac.bg = 14;
   mac.memory = 23;
@@ -160,7 +195,9 @@ test("jobs may use swap up to the limit, then only free memory", async () => {
     mac.advance(3);
     await controller.watch();
     expect(await state("first", { cpu: 1, memory_gb: 6 })).toBe("run");
-    expect((await claim("second", { cpu: 1, memory_gb: 1 })).why).toBe("needs 1 GB, 0 free because " + because);
+    expect((await claim("second", { cpu: 1, memory_gb: 1, minutes: 5 })).why).toBe(
+      "needs 1 GB, 0 free because " + because,
+    );
     expect(await status()).toMatchObject({ budget: { memory_gb: budget }, swap: { used_gb: swap, limit_gb: 12 } });
     await end("first");
     expect(await state("second")).toBe("run");

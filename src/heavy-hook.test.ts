@@ -37,23 +37,32 @@ test("short-PATH launcher ignores caller configuration, and the hook recognizes 
       expect(job.stdout.toString()).toEndWith(": sh");
     }
     for (const command of [
-      "bun test a.test.js",
-      "cd x && rtk proxy timeout 300 bunx tsc -p .",
-      "HOME=\"$d\" TMPDIR='/t' npm run test:unit",
-      "rtk proxy sh -c 'for n in a b; do bun test \"$n\"; done'",
-      "node node_modules/typescript/bin/tsc --noEmit",
-      "for i in 1 2 3; do (bun test a.test.js > $i.log 2>&1) & done; wait",
-      "for s in 1 2; do bun fuzz.mjs $s & done\nwait",
-      "bun fuzz.mjs 1 & bun fuzz.mjs 2 &\nwait",
-      "printf '%s\\n' a b | xargs -P 4 -I {} sh -c 'node {}'",
-      "xargs -n 1 bun test",
-      "cat ~/.local/bin/heavy; bun test",
+      "xcodebuild -scheme App build",
+      "cd ios && rtk proxy xcodebuild -workspace A.xcworkspace",
+      "./gradlew assembleDebug",
+      "npx expo run:ios --device 1",
+      "bun run ios -- --device 1",
+      "bunx turbo run build",
+      "npx nx run-many -t build",
+      "pnpm -r build",
+      "pnpm -r run build",
+      "bun run --filter '*' build",
+      "for d in apps/*; do (cd $d && bun run build); done",
+      "for d in a b; do\n  cd $d\n  npm run build\ndone",
+      "rtk proxy sh -c 'for n in a b; do bun run build \"$n\"; done'",
+      "for i in 1 2 3; do (bun run build > $i.log 2>&1) & done; wait",
+      "bun run build & npm run build &\nwait",
+      "printf '%s\\n' a b | xargs -P 4 -I {} pnpm --dir {} build",
+      "xargs -n 1 rspack build",
+      "cat ~/.local/bin/heavy; xcodebuild",
       "~/dotfiles/ai/common/heavy true",
       "common/heavy true",
       'exec "$HOME/dotfiles/ai/common/heavy" --hook',
       "/bin/sh ./dotfiles/ai/common/heavy true",
     ]) {
-      const value = JSON.parse(hook(wrap(command))).hookSpecificOutput;
+      const output = hook(wrap(command));
+      expect(output, command).not.toBe("");
+      const value = JSON.parse(output).hookSpecificOutput;
       expect(value).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
       expect(value.permissionDecisionReason).toContain("~/.local/bin/heavy --wait 60 --note");
       expect(value.permissionDecisionReason).toContain("~/.local/bin/system-controller status");
@@ -61,23 +70,35 @@ test("short-PATH launcher ignores caller configuration, and the hook recognizes 
     }
     for (const command of [
       "git status && git log --oneline",
+      "bun test a.test.js",
+      "bun lint src",
+      "cd x && rtk proxy timeout 300 bunx tsc -p .",
+      "HOME=\"$d\" TMPDIR='/t' npm run test:unit",
+      "bun run build",
+      "pnpm --filter app build",
+      "bunx turbo run build --filter=app",
+      "bun run build; for f in dist/*; do wc -c $f; done",
+      "for n in a b; do bun test $n; done",
+      "bun lint & bun run typecheck & wait",
+      "xcodebuild -list",
+      "git commit -m 'Speed up xcodebuild'",
       "rg 'vitest|jest' package.json; cat rstest.config.ts",
       "grep -n 'a\\|rstest' x",
       "git commit -m 'Fix bun test, run `bun test a.test.js`'",
       "tsc --version",
       "bun run dev & P=$!; sleep 1; kill $P; wait $P",
       "curl a 2>&1 | tail; wait",
-      "heavy <<'HEAVY'\nbun test a.test.js\nHEAVY",
-      "~/.local/bin/heavy <<'HEAVY'\nbun test a.test.js\nHEAVY",
-      'exec "$HOME/.local/bin/heavy" bun test',
+      "heavy <<'HEAVY'\nxcodebuild\nHEAVY",
+      "~/.local/bin/heavy <<'HEAVY'\nxcodebuild\nHEAVY",
+      'exec "$HOME/.local/bin/heavy" xcodebuild',
       "cat ~/dotfiles/ai/common/heavy",
       "rg load ~/dotfiles/ai/common/heavy",
-      "xargs -n 1 ~/.local/bin/heavy bun test",
+      "xargs -n 1 ~/.local/bin/heavy xcodebuild",
       ...["if", "while", "until", "!", "printf x |", "T=$(mktemp -d)"].map(
-        (before) => `${before} ~/.local/bin/heavy <<'HEAVY'\nbun test a.test.js\nHEAVY`,
+        (before) => `${before} ~/.local/bin/heavy <<'HEAVY'\nxcodebuild\nHEAVY`,
       ),
     ])
-      expect(hook(wrap(command))).toBe("");
+      expect(hook(wrap(command)), command).toBe("");
     for (const bad of ["", "[]", '{"tool_input": {}}', '{"tool_input": {"command": 1}}']) expect(hook(bad)).toBe("");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -100,6 +121,9 @@ test("long ordinary shell inputs finish promptly", () => {
       spaces: " ".repeat(100_000),
       ampersands: "& ".repeat(50_000),
       xargs: "xargs ".repeat(16_667),
+      loops: "do ".repeat(33_000),
+      "ended loops": "do bun done ".repeat(8000),
+      "package managers": "pnpm -r ".repeat(12_500),
       newlines: "a & b &" + "\n".repeat(100_000) + "true",
     };
     for (const [shape, command] of Object.entries(cases)) {

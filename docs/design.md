@@ -48,7 +48,14 @@ Waiting jobs are ranked by, in this order:
 Only the highest-ranked waiting job that is still listening may start. A smaller job never overtakes a bigger one that
 is ahead of it, so big jobs cannot starve. High priority never stops a running job.
 
-Every check and the change it allows (claim, reserve, end, cancel, front, expiry) happen together under one lock. The
+A job expected to take 1 minute or less (see [Time](#time)) does not queue: it skips the order and the budget, and only critical memory pressure
+holds it. It is charged while it runs. A job with a reservation follows the normal rules.
+
+The user can start a waiting job from the dashboard. That job skips the order, the budget and the start time of its reservation, and starts at its
+next claim. Only critical memory pressure still holds it, because the newest job is the first to be stopped then. It is charged like any running
+job, so the jobs behind it wait longer. When its command stopped asking, the start applies to the next claim that takes over the entry.
+
+Every check and the change it allows (claim, reserve, end, cancel, front, start, expiry) happen together under one lock. The
 service starts a job only in its reply to that job's own `/claim`. So two requests can never both get the last capacity,
 and capacity is never given to a caller that has gone away.
 
@@ -58,7 +65,7 @@ and capacity is never given to a caller that has gone away.
   removed. Anything it left running is then counted as background.
 - A waiting job counts as listening while its wrapper is alive and it asked in the last 10 seconds. Otherwise it blocks
   nobody, but its entry stays until 10 minutes after its last claim. A new claim with the same thread, session, folder and command
-  takes over the oldest such entry and keeps its arrival time and a move to the front. Everything else comes from the new claim, such as `high` and the needs;
+  takes over the oldest such entry and keeps its arrival time, a move to the front and a start by the user. Everything else comes from the new claim, such as `high` and the needs;
   an empty note keeps the old one, and a claim without minutes keeps a time from `set_minutes`. A listening or cancelled entry is never taken over.
 - A cancelled waiting entry answers `cancelled` to its claim ID until 10 minutes after its last claim.
 - Entries are in SQLite. After a restart the service checks every PID again. A damaged database is moved aside, and the service
@@ -131,7 +138,8 @@ keeps in a separate file (mode 600). For display it builds a summary by allowlis
 `http://127.0.0.1:47114`, one JSON object per request and reply. Tests set `SYSTEM_CONTROLLER_DIR` and
 `SYSTEM_CONTROLLER_PORT` for the service, and `SYSTEM_CONTROLLER_URL` for `heavy`.
 
-Requests are refused with 403 when `Host` is not `127.0.0.1:PORT` or `localhost:PORT`, or when an `Origin` header is present.
+Requests are refused with 403 when `Host` is not `127.0.0.1:PORT` or `localhost:PORT`, or when an `Origin` header is
+present that is not `http://` plus that same `Host`. So the dashboard may send a POST, and no other page can.
 POST needs `Content-Type: application/json` (415) and a body of at most 256 KB (413). There are no CORS headers. Bad fields get 400
 with `{"error": "..."}`.
 
@@ -168,14 +176,15 @@ with `running: true`.
 ### Others
 
 `GET /status` returns everything the usage view shows. `POST /front {"ticket": 12}` moves a waiting job to the front.
+`POST /start {"ticket": 12}` starts a waiting job at its next claim, whatever the order and the budget say.
 `POST /cancel {"ticket": 12}` removes a waiting job or a reservation; its `heavy` gets state `cancelled` and exits 75. It does not stop a
 running job.
 Jobs and reservations share one ticket sequence. `POST /mcp` is the MCP endpoint (Streamable HTTP, JSON replies, no session).
 
 ## Dashboard
 
-`GET /` serves `dashboard.html`, one read-only page at `http://localhost:47114`. It reads `GET /status` every 3 seconds, and stops while its tab is
-hidden. No buttons that change anything: the page sends no POST, and the `Origin` check stays as it is.
+`GET /` serves `dashboard.html`, one page at `http://localhost:47114`. It reads `GET /status` every 3 seconds, and stops while its tab is
+hidden. Its only control is **Start now** on a waiting job, which sends `POST /start`.
 
 - It shows cores and memory (jobs, background, kept free, and what is left), swap in use against its limit, a notice at the swap limit,
   running jobs, waiting jobs in order, and reservations, with notes. Agent, thread, folder, use and the reason to wait are under **Details**.
@@ -197,7 +206,7 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 | `set_note` | ticket, note | Replaces the note of the agent's own job or reservation |
 | `set_minutes` | ticket, minutes | Updates the expected total run time of the agent's own job |
 
-`front` is not an MCP tool: only the user moves a job to the front, with the command.
+`front` and `start` are not MCP tools: only the user moves a job to the front, with the command, or starts it, on the dashboard.
 
 ## `heavy`
 
@@ -206,7 +215,10 @@ hidden. No buttons that change anything: the page sends no POST, and the `Origin
 with the program. So they work whatever `PATH` an agent has. The LaunchAgent starts the `system-controller` launcher, so there is one place that
 knows where Bun is. [Releases and installs](#releases-and-installs) describes the two kinds of launcher.
 
-- `heavy --hook` is the PreToolUse hook: it refuses common heavy commands that skip `heavy`. Any error in it lets the command through.
+- `heavy --hook` is the PreToolUse hook: it refuses large jobs that skip `heavy`. Any error in it lets the command through. Large jobs are native app
+  builds (`xcodebuild`, Gradle, `expo run:ios`), workspace-wide builds (`turbo build`, `nx run-many`, `pnpm -r build`), and several builds in one
+  command (a loop, `xargs`, or side by side). Single lints, tests, type checks and builds pass, because they would wait longer than they run. The
+  hook cannot see how long a script takes, so the agents' rules cover the rest.
 
 - New options before the command: `--cpu N`, `--memory GB`, `--minutes N`, `--high`, `--note "why"`, `--reservation ID`, `--wait MINUTES`.
   `--` ends the options. An unknown or bad option exits 2.

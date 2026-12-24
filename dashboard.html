@@ -61,8 +61,11 @@ li, dt, dd, p { overflow-wrap: anywhere; }
 .over .track i { background: var(--warn); }
 .flag { display: inline-block; font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
 .why { margin-top: 4px; }
+button { margin-top: 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+button:hover { border-color: var(--agents); }
+.failed { margin-top: 4px; font-size: 13px; }
 summary { width: fit-content; margin-top: 4px; border-radius: 4px; font-size: 13px; color: var(--soft); cursor: pointer; }
-summary:focus-visible { outline: 2px solid var(--agents); outline-offset: 2px; }
+summary:focus-visible, button:focus-visible { outline: 2px solid var(--agents); outline-offset: 2px; }
 .empty { color: var(--soft); text-align: center; padding: 22px 16px; }
 .old #data { opacity: .8; filter: grayscale(1); }
 noscript { display: block; margin: 12px 0; }
@@ -159,15 +162,38 @@ const meters = [makeMeter("cpu", "Cores", "cores"), makeMeter("memory_gb", "Memo
 const flag = text => el("span", "flag", text);
 // Cards stay in the page by ticket, so an open one stays open and keeps the focus when the data refreshes.
 const cards = new Map();
+const start = async (ticket, failed) => {
+  let error = "";
+  try {
+    const reply = await fetch("/start", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket }), signal: AbortSignal.timeout(8000),
+    });
+    if (!reply.ok) error = (await reply.json()).error;
+  } catch {
+    error = "the service does not answer";
+  }
+  set(failed, error && `▲ Could not start it: ${error}.`);
+  poll();
+};
 const card = ticket => {
   if (!cards.has(ticket)) {
     const face = el("div"), summary = el("summary", "", "Details"), more = el("div");
-    cards.set(ticket, { node: el("li", "card", face, el("details", "", summary, more)), face, summary, more });
+    const button = el("button", "", "Start now"), failed = el("p", "failed");
+    button.type = "button";
+    button.title = "Starts within seconds, ahead of the queue and even without enough free cores or memory";
+    button.onclick = () => start(ticket, failed);
+    failed.setAttribute("role", "alert");
+    cards.set(ticket, { node: el("li", "card", face, button, failed, el("details", "", summary, more)), face, button, failed, summary, more });
   }
   return cards.get(ticket);
 };
 const item = (job, kind, title, time, flags, track, ...details) => {
-  const { node, face, summary, more } = card(job.ticket);
+  const { node, face, button, failed, summary, more } = card(job.ticket);
+  const canStart = job.state === "wait" && !job.forced;
+  if (!canStart && button === document.activeElement) summary.focus({ preventScroll: true });
+  button.hidden = !canStart;
+  button.setAttribute("aria-label", `Start now, ${kind} #${job.ticket}, ${title}`);
+  if (!canStart) set(failed, "");
   summary.setAttribute("aria-label", `Details of ${kind} #${job.ticket}, ${title}`);
   fill(face, el("div", "top", el("p", "name", el("span", "", `#${job.ticket}`), title), el("p", "time", time, ...flags)),
     job.note && el("p", "note", job.note), track);
@@ -186,7 +212,7 @@ const runningJob = job => {
     job.expected_s && el("div", "track", done), el("p", "use", `${uses}. Needs ${size(job.need_cpu, job.need_memory_gb)}.`));
 };
 const waitingJob = job => item(job, "job", job.command, `Waited ${span(job.seconds)}`,
-  [job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean), null,
+  [job.forced ? flag("Started by you") : job.front && flag("Moved to the front"), job.high && flag("High priority"), inside(job)].filter(Boolean), null,
   el("p", "why", job.why[0].toUpperCase() + job.why.slice(1) + "."), el("p", "use", `Size ${size(job.need_cpu, job.need_memory_gb)}`));
 const reservation = r => item(r, "reservation", size(r.cpu, r.memory_gb), (r.starts_in_s ? `Starts in ${span(r.starts_in_s)}, ends` : "Ends") + ` in ${span(r.ends_in_s)}`, []);
 

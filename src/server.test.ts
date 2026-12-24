@@ -47,7 +47,7 @@ function claim(id: string, pid: number, fields = {}) {
 
 test("two simultaneous claims cannot get the same capacity", async () => {
   for (let i = 0; i < 20; i++) {
-    const bodies = [claim("a", 50), claim("b", 51)];
+    const bodies = [claim("a", 50, { minutes: 5 }), claim("b", 51, { minutes: 5 })];
     const replies = await Promise.all(
       bodies.map(async (body) => (await json<{ state: string }>(request("/claim", body))).state),
     );
@@ -62,6 +62,13 @@ test("only local JSON with valid fields and a bounded body is accepted", async (
   expect((await request("/status", undefined, { headers: { Host: "foreign.test:" + server.port } })).status).toBe(403);
   expect((await request("/mcp", {}, { headers: { Origin: "" } })).status).toBe(403);
   expect((await request("/cancel", {}, { headers: { "Content-Type": "text/plain" } })).status).toBe(415);
+  await request("/claim", claim("runs", 60, { cpu: 10 }));
+  await request("/claim", claim("waits", 61));
+  const start = (origin: string) =>
+    request("/start", { ticket: 2 }, { headers: { "Content-Type": "application/json", Origin: origin } });
+  for (const foreign of ["null", "https://evil.test", "http://127.0.0.1:1", "http://localhost:" + server.port])
+    expect((await start(foreign)).status).toBe(403);
+  expect((await start("http://127.0.0.1:" + server.port)).status).toBe(200);
   expect((await request("/claim", " ".repeat(256 * 1024 + 1))).status).toBe(413);
   for (const invalid of [
     "{",
@@ -77,7 +84,7 @@ test("only local JSON with valid fields and a bounded body is accepted", async (
   }
 });
 
-test("the read-only dashboard has hashes for its inline code and displays notes as text", async () => {
+test("the dashboard has hashes for its inline code and displays notes as text", async () => {
   const response = await request("/"),
     page = await response.text(),
     policy = response.headers.get("Content-Security-Policy");
